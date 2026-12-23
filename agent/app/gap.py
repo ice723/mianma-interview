@@ -42,12 +42,19 @@ def split_jd(jd_text: str) -> List[Dict[str, str]]:
     return _split_jd_rules(text)
 
 
+TITLE_LINE_RE = re.compile(r"^(岗位|职位|招聘岗位|岗位名称|职位名称|应聘岗位)\s*[:：]")
+
+
 def _split_jd_rules(text: str) -> List[Dict[str, str]]:
     lines = []
     for raw in re.split(r"[\n；;。]", text):
         line = re.sub(r"^[\s\d\.、\-\*•]+", "", raw).strip()
         if len(line) >= 4:
             lines.append(line)
+    # “岗位：xxx”“职位：xxx”这类标题行只是岗位名称，不是要求
+    body = [line for line in lines if not TITLE_LINE_RE.match(line)]
+    if body:
+        lines = body
     if len(lines) < 3:
         for title, keys in KEYWORD_HINTS:
             if any(k.lower() in text.lower() for k in keys):
