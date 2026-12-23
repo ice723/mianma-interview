@@ -121,9 +121,29 @@ public class InterviewService {
             return;
         }
         session.setStatus("FAILED");
-        session.setErrorMessage("智能体服务处理本场面试时失败（可能是模型调用失败），请重新开始一场面试");
+        session.setErrorMessage(failureMessage(snap.get("failure")));
         session.setUpdatedAt(LocalDateTime.now());
         sessionMapper.updateById(session);
+    }
+
+    /**
+     * 按智能体服务给出的失败原因，返回固定的中文提示。只认原因分类，不转述任何原始错误文字，
+     * 避免把 Key、上游返回内容或堆栈显示到页面。
+     */
+    public static String failureMessage(Object failure) {
+        String kind = "";
+        if (failure instanceof Map<?, ?> map && map.get("kind") != null) {
+            kind = String.valueOf(map.get("kind"));
+        }
+        return switch (kind) {
+            case "BALANCE" -> "大模型账户余额不足，本场面试已停止。充值后可以重新开始一场面试。";
+            case "AUTH" -> "大模型 API Key 无效或没有权限，本场面试已停止。请检查服务端的模型配置后重新开始。";
+            case "TIMEOUT" -> "调用大模型超时，本场面试已停止。请稍后重新开始一场面试。";
+            case "RATE_LIMIT" -> "大模型服务限流（请求过于频繁），本场面试已停止。请稍后重新开始一场面试。";
+            case "BAD_OUTPUT" -> "大模型多次返回的内容不合格（格式不对、内容为空或被截断），本场面试已停止。请重新开始一场面试。";
+            case "UNAVAILABLE" -> "大模型服务暂时不可用或连接失败，本场面试已停止。请稍后重新开始一场面试。";
+            default -> "面试过程中出现错误，本场面试已停止。请稍后重新开始一场面试。";
+        };
     }
 
     public Map<String, Object> view(Long userId, Long sessionId) {
@@ -138,9 +158,14 @@ public class InterviewService {
                     .eq(InterviewQuestion::getTurnNo, session.getCurrentTurn()));
         }
         map.put("question", publicQuestion(question, "FINISHED".equals(session.getStatus())));
-        map.put("turns", turnMapper.selectList(new LambdaQueryWrapper<InterviewTurn>()
+        List<InterviewTurn> turns = turnMapper.selectList(new LambdaQueryWrapper<InterviewTurn>()
                 .eq(InterviewTurn::getSessionId, sessionId)
-                .orderByAsc(InterviewTurn::getTurnNo)));
+                .orderByAsc(InterviewTurn::getTurnNo));
+        map.put("turns", turns);
+        if ("FAILED".equals(session.getStatus())) {
+            // 面试中断后，把已经回答过的题目和回答一起给页面，用户能看到已答内容
+            map.put("answered", answeredTurns(sessionId, turns));
+        }
         if ("FINISHED".equals(session.getStatus())) {
             map.put("report", readJson(session.getReportJson()));
             map.put("questions", questionMapper.selectList(new LambdaQueryWrapper<InterviewQuestion>()
@@ -489,6 +514,33 @@ public class InterviewService {
             map.put("rubric", readJson(question.getRubricJson()));
         }
         return map;
+    }
+
+    private List<Map<String, Object>> answeredTurns(Long sessionId, List<InterviewTurn> turns) {
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (InterviewTurn turn : turns) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("turnNo", turn.getTurnNo());
+            row.put("answerText", turn.getAnswerText());
+            InterviewQuestion q = turn.getQuestionId() == null ? null : questionMapper.selectById(turn.getQuestionId());
+            if (q == null) {
+                q = questionMapper.selectOne(new LambdaQueryWrapper<InterviewQuestion>()
+                        .eq(InterviewQuestion::getSessionId, sessionId)
+                        .eq(InterviewQuestion::getTurnNo, turn.getTurnNo()));
+            }
+            if (q != null) {
+                row.put("questionText", q.getQuestionText());
+                row.put("topic", q.getTopic());
+            }
+            AnswerEvaluation evaluation = evaluationMapper.selectOne(new LambdaQueryWrapper<AnswerEvaluation>()
+                    .eq(AnswerEvaluation::getTurnId, turn.getId()));
+            if (evaluation != null) {
+                row.put("score", evaluation.getScore());
+                row.put("grade", evaluation.getGrade());
+            }
+            list.add(row);
+        }
+        return list;
     }
 
     private List<Map<String, Object>> evaluationsOf(Long sessionId) {

@@ -11,6 +11,7 @@ from langgraph.types import Command
 from app.config import settings
 from app.events import append_event, load_meta, save_meta
 from app.graph import build_graph
+from app.llm import FAILURE_MESSAGES, classify_failure
 
 logger = logging.getLogger(__name__)
 _locks: dict[str, threading.Lock] = {}
@@ -70,7 +71,7 @@ def snapshot(thread_id: str) -> Dict[str, Any]:
         "report": values.get("report"),
         "halt_reason": values.get("halt_reason"),
     }
-    return {
+    result = {
         "threadId": thread_id,
         "status": status,
         "values": safe_values,
@@ -78,6 +79,10 @@ def snapshot(thread_id: str) -> Dict[str, Any]:
         "modelMode": "mock" if settings.use_mock else "openai",
         "meta": {"status": meta.get("status"), "sessionId": meta.get("sessionId")},
     }
+    if meta.get("status") == "FAILED":
+        kind = meta.get("error_kind") if meta.get("error_kind") in FAILURE_MESSAGES else "UNKNOWN"
+        result["failure"] = {"kind": kind, "message": FAILURE_MESSAGES[kind]}
+    return result
 
 
 def _execute(thread_id: str, payload: Dict[str, Any] | None, resume: Dict[str, Any] | None) -> None:
@@ -111,7 +116,10 @@ def _execute(thread_id: str, payload: Dict[str, Any] | None, resume: Dict[str, A
     except Exception as exc:  # noqa: BLE001
         logger.exception("面试运行失败 %s", thread_id)
         meta = load_meta(thread_id) or {}
-        save_meta(thread_id, {**meta, "status": "FAILED", "error": str(exc)})
-        append_event(thread_id, "error", {"error": str(exc)})
+        kind = classify_failure(exc)
+        # 只记原因分类和固定的中文说明，不把异常原文（可能含上游返回内容）交给页面
+        save_meta(thread_id, {**meta, "status": "FAILED", "error_kind": kind,
+                              "error": FAILURE_MESSAGES[kind], "error_type": type(exc).__name__})
+        append_event(thread_id, "error", {"error_kind": kind, "error_type": type(exc).__name__})
     finally:
         lock.release()

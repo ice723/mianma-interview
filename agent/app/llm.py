@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from typing import Any, Dict, List, Optional
 
@@ -17,6 +18,49 @@ logger = logging.getLogger(__name__)
 
 class LlmError(RuntimeError):
     pass
+
+
+# 失败原因分类，页面按它显示中文提示。只看异常类型和我们自己写的错误文字，不把上游返回的内容带到页面。
+FAILURE_MESSAGES = {
+    "BALANCE": "大模型账户余额不足，本场面试已停止。充值后可以重新开始一场面试。",
+    "AUTH": "大模型 API Key 无效或没有权限，本场面试已停止。请检查服务端的模型配置后重新开始。",
+    "TIMEOUT": "调用大模型超时，本场面试已停止。请稍后重新开始一场面试。",
+    "RATE_LIMIT": "大模型服务限流（请求过于频繁），本场面试已停止。请稍后重新开始一场面试。",
+    "BAD_OUTPUT": "大模型多次返回的内容不合格（格式不对、内容为空或被截断），本场面试已停止。请重新开始一场面试。",
+    "UNAVAILABLE": "大模型服务暂时不可用或连接失败，本场面试已停止。请稍后重新开始一场面试。",
+    "UNKNOWN": "面试过程中出现错误，本场面试已停止。请稍后重新开始一场面试。",
+}
+
+
+def _chain(exc: BaseException):
+    seen = set()
+    current = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        current = current.__cause__ or current.__context__
+
+
+def classify_failure(exc: BaseException) -> str:
+    """把面试失败的异常归到 FAILURE_MESSAGES 里的一种原因。"""
+    chain = list(_chain(exc))
+    text = " ".join(str(e) for e in chain)
+    if any(isinstance(e, httpx.TimeoutException) for e in chain) or "timed out" in text.lower() or "timeout" in text.lower():
+        return "TIMEOUT"
+    if "HTTP 402" in text:
+        return "BALANCE"
+    if "HTTP 401" in text or "HTTP 403" in text:
+        return "AUTH"
+    if "HTTP 429" in text:
+        return "RATE_LIMIT"
+    if any(k in text for k in ("合法 JSON", "空内容", "被截断", "缺少字段", "必须是列表", "不能为空", "结构化输出")):
+        return "BAD_OUTPUT"
+    if any(isinstance(e, httpx.TransportError) for e in chain) or "HTTP 5" in text or "暂时不可用" in text \
+            or re.search(r"HTTP 4\d\d", text):
+        return "UNAVAILABLE"
+    if any(isinstance(e, LlmError) for e in chain):
+        return "UNAVAILABLE"
+    return "UNKNOWN"
 
 
 class LlmFatalError(LlmError):

@@ -203,6 +203,7 @@ def pick_topics(gaps: List[Dict[str, Any]], weak_points: List[Dict[str, Any]],
             "question_kind": "missing_impl" if missing else "code",
             "gap_status": gap.get("status") or "",
             "resume_evidence": gap.get("resume_evidence") or "",
+            "gap_note": gap.get("note") or "",
         })
         if ref:
             used_classes.add(class_key(ref))
@@ -244,6 +245,7 @@ def pick_topics(gaps: List[Dict[str, Any]], weak_points: List[Dict[str, Any]],
             "question_kind": "missing_impl" if missing else "code",
             "gap_status": gap.get("status") or "",
             "resume_evidence": gap.get("resume_evidence") or "",
+            "gap_note": gap.get("note") or "",
         })
         if ref and not missing:
             used_classes.add(class_key(ref))

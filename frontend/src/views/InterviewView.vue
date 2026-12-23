@@ -25,7 +25,15 @@
       </div>
       <p v-if="error" class="err">{{ error }}</p>
     </div>
-    <div class="card" v-else-if="view.session.status !== 'FAILED'">
+    <div class="card" v-if="view.session.status === 'FAILED' && answered.length">
+      <h3>已回答的内容</h3>
+      <div v-for="item in answered" :key="item.turnNo" class="answered">
+        <div class="muted">第 {{ item.turnNo }} 轮<span v-if="item.topic"> · {{ item.topic }}</span><span v-if="item.score !== undefined && item.score !== null"> · 得分 {{ item.score }}<span v-if="item.grade">（{{ item.grade }}）</span></span><span v-else> · 尚未评分</span></div>
+        <div v-if="item.questionText">题目：{{ item.questionText }}</div>
+        <div>回答：{{ item.answerText }}</div>
+      </div>
+    </div>
+    <div class="card" v-else-if="!view.question && view.session.status !== 'FAILED'">
       <p>正在出题或评分，请稍候。中途退出后回到本页即可继续。</p>
     </div>
   </div>
@@ -45,6 +53,7 @@ const view = ref<any>(null);
 const answer = ref("");
 const sending = ref(false);
 const error = ref("");
+const answered = computed(() => (Array.isArray(view.value?.answered) ? view.value.answered : []));
 let timer: number | undefined;
 const refs = computed(() => {
   const raw = view.value?.question?.codeRefs;
@@ -59,6 +68,7 @@ const CONTEXT_LABELS: Record<string, string> = {
   requirement: "JD 要求",
   resume: "简历",
   compare: "对照结论",
+  note: "对照说明",
   review: "上一场没讲清",
   code: "代码位置",
 };
@@ -106,6 +116,7 @@ onUnmounted(() => {
 <style scoped>
 .err { color: #a33; }
 .mock-inline { color: #8a4b12; font-weight: 700; }
+.answered { margin: 8px 0; padding: 6px 10px; background: #f6f7f9; border-radius: 6px; white-space: pre-wrap; }
 .context { margin: 6px 0; padding: 6px 10px; list-style: none; background: #f6f7f9; border-radius: 6px; font-size: 13px; color: #555; }
 ul { margin: 6px 0 10px 18px; padding: 0; }
 </style>

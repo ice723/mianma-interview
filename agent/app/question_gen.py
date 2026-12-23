@@ -40,7 +40,8 @@ STATUS_TEXT = {
 QUESTION_SYSTEM = (
     "你是技术面试官。程序已经选好了主题类型、JD 要求和代码位置，请一次写出一道题和它的得分点。"
     "题目正文不超过 120 字，尽量控制在 90 字以内，只写问题本身；不要写 JD、简历、文件路径和行号，这些会单独展示。"
-    "得分点写 2 到 3 条，每条不超过 40 字，必须是这道题的回答里应该讲到的内容。"
+    "得分点写 2 到 3 条，每条写成 40 字以内的完整短句，尽量不超过 25 字，必须是这道题的回答里应该讲到的内容。"
+    "题目里问到的每一点都要有一条得分点对应，例如题目问了失败后如何进入死信队列，得分点里就要有死信队列。"
     "类型 code：围绕 CODE 里这段代码提问，题目要点名给出的方法名或类名，"
     "问它负责什么、关键步骤、失败时怎么处理；不要问“如果改成……怎么设计”，也不要问项目经历。"
     "类型 compare：项目里没有这项技术，但 CODE 是相近的实现。请对方讲这项技术的核心概念，"
@@ -90,16 +91,38 @@ def tech_terms(requirement: str) -> List[str]:
     return terms
 
 
+def shorten_point(text: str) -> str:
+    """得分点不在字数处硬截断。超过 40 字时，只保留开头若干个完整分句；
+    第一个分句本身就超过 40 字时返回空字符串，由出题检查判定不合格并重新出题。"""
+    text = " ".join(str(text).split())
+    if len(text) <= MAX_POINT_CHARS:
+        return text
+    kept = ""
+    for clause in [c.strip() for c in re.split(r"[，,；;。：:]", text) if c.strip()]:
+        candidate = clause if not kept else kept + "，" + clause
+        if len(candidate) > MAX_POINT_CHARS:
+            break
+        kept = candidate
+    return kept if len(kept) >= 4 else ""
+
+
 def clean_points(points: Any, limit: int) -> List[str]:
     out: List[str] = []
     for p in points or []:
-        text = " ".join(str(p).split())
-        if len(text) > MAX_POINT_CHARS:
-            cut = re.split(r"[，,；;：:。]", text)[0]
-            text = cut if 4 <= len(cut) <= MAX_POINT_CHARS else text[:MAX_POINT_CHARS]
+        text = shorten_point(p)
         if text and text not in out:
             out.append(text)
     return out[:limit]
+
+
+def overlong_points(draft: Dict[str, Any]) -> List[str]:
+    """模型写的得分点里，超过 40 字又没法按完整分句收短的那些。"""
+    bad = []
+    for key in ("must_points", "good_points"):
+        for p in draft.get(key) or []:
+            if len(" ".join(str(p).split())) > MAX_POINT_CHARS and not shorten_point(p):
+                bad.append(" ".join(str(p).split()))
+    return bad
 
 
 def strip_context(text: str) -> str:
@@ -117,7 +140,7 @@ def _words(text: str) -> set:
 
 
 def alignment_problem(kind: str, question: str, must: List[str], ref: Dict[str, Any], origin: str,
-                      code: str = "") -> str:
+                      code: str = "", asked_points: Optional[List[str]] = None) -> str:
     """题目和得分点是否围绕同一个来源。返回空字符串表示通过，否则返回原因。"""
     if not question:
         return "题目为空"
@@ -141,10 +164,16 @@ def alignment_problem(kind: str, question: str, must: List[str], ref: Dict[str, 
             if code and len(_words(point) & _words(code)) >= 2:
                 continue
             return f"得分点“{point}”和题目、引用代码对不上"
+        missing = uncovered_asks(question, asked_points if asked_points is not None else must, ref)
+        if missing:
+            return "题目问到了“" + "”“".join(missing) + "”，但得分点里没有对应内容"
         return ""
     terms = tech_terms(origin)
     if terms and not any(t.lower() in question.lower() for t in terms):
         return "题目没有提到这项要求里的技术：" + origin
+    missing = uncovered_asks(question, asked_points if asked_points is not None else must, ref)
+    if missing:
+        return "题目问到了“" + "”“".join(missing) + "”，但得分点里没有对应内容"
     joined = "".join(must)
     if kind == "compare":
         if "概念" not in joined and not any(t.lower() in joined.lower() for t in terms):
@@ -152,6 +181,56 @@ def alignment_problem(kind: str, question: str, must: List[str], ref: Dict[str, 
         if not any(k in joined for k in ("区别", "对比", "不同", "差异")):
             return "对比题的得分点要包含和现有实现的区别"
     return ""
+
+
+# 题目里可能单独问到的具体点。题目出现了其中一个，得分点（必须点和加分点）里也要出现它或它的同义说法。
+# 只列具体的技术点，不列“职责”“步骤”这类泛泛的问法，避免把正常题目误判成不对应。
+ASKED_TERMS = {
+    "死信": ("死信", "dead"),
+    "重试": ("重试", "retry", "重新入队", "重回队列"),
+    "重复消费": ("重复", "幂等", "去重"),
+    "幂等": ("幂等", "重复"),
+    "限流": ("限流",),
+    "加锁": ("锁",),
+    "锁": ("锁",),
+    "超时": ("超时", "timeout"),
+    "事务": ("事务",),
+    "索引": ("索引", "index"),
+    "权限": ("权限", "鉴权"),
+    "鉴权": ("鉴权", "权限", "认证"),
+    "缓存": ("缓存", "cache", "redis"),
+    "分页": ("分页",),
+    "日志": ("日志", "log"),
+    "回滚": ("回滚",),
+    "补偿": ("补偿",),
+    "顺序": ("顺序", "有序"),
+    "并发": ("并发", "线程"),
+    "分区": ("分区", "partition"),
+    "消费组": ("消费组", "group"),
+    "offset": ("offset", "偏移"),
+    "确认": ("确认", "ack"),
+}
+
+
+def uncovered_asks(question: str, points: List[str], ref: Optional[Dict[str, Any]] = None) -> List[str]:
+    """题目问到、但得分点里没有对应内容的具体点。
+
+    简单规则：题目里出现了 ASKED_TERMS 里的某个具体点（例如“死信队列”），
+    得分点里就要出现它或同义说法；否则认为题目问的点和得分点对不上，重新出题。
+    引用的方法名、类名本身不算问到的点。
+    """
+    ref = ref or {}
+    text = (question or "").lower()
+    for name in (ref.get("symbol"), ref.get("owner")):
+        if name:
+            text = text.replace(str(name).lower(), " ")
+    joined = " ".join(points).lower()
+    missing = []
+    for term, synonyms in ASKED_TERMS.items():
+        if term in text and not any(s in joined for s in synonyms):
+            if not any(term in m or m in term for m in missing):
+                missing.append(term)
+    return missing
 
 
 def snippet_for(ref: Dict[str, Any], snippets: Dict[str, str]) -> str:
@@ -174,7 +253,7 @@ def rule_question(kind: str, topic: Dict[str, Any], ref: Dict[str, Any]) -> Dict
         return {
             "question": f"项目里没有找到「{origin}」的实现。请讲讲「{origin}」的核心概念，"
                         f"并对比 {label}，说明两者有什么区别。",
-            "must_points": [f"讲清「{origin}」的核心概念", f"说明「{origin}」和 {symbol} 所代表实现的区别"],
+            "must_points": [f"讲清「{origin}」的核心概念", f"说明「{origin}」与项目实现的区别"],
             "good_points": ["提到两者适用场景的不同"],
         }
     return {
@@ -197,6 +276,9 @@ def topic_context(topic: Dict[str, Any], ref: Dict[str, Any]) -> Dict[str, str]:
     status = STATUS_TEXT.get(topic.get("gap_status") or "")
     if status:
         ctx["compare"] = status
+    gap_note = " ".join(str(topic.get("gap_note") or "").split())
+    if gap_note:
+        ctx["note"] = gap_note[:160] + ("…" if len(gap_note) > 160 else "")
     if topic.get("weak_point"):
         points = topic.get("weak_points") or [topic.get("weak_point")]
         ctx["review"] = "；".join(str(x) for x in points[:2])
@@ -261,7 +343,10 @@ def generate_main_question(topic: Dict[str, Any], files: List[Dict[str, Any]], s
             continue
         question = strip_context(draft.get("question"))
         must = clean_points(draft.get("must_points"), 3)
-        problem = alignment_problem(kind, question, must, ref, origin, snippet_for(ref, snippets))
+        asked_points = must + clean_points(draft.get("good_points"), 2)
+        too_long = overlong_points(draft) if use_model else []
+        problem = ("得分点“" + "”“".join(too_long) + "”超过 40 字，请改写成 40 字以内的完整短句") if too_long else ""
+        problem = problem or alignment_problem(kind, question, must, ref, origin, snippet_for(ref, snippets), asked_points)
         if not problem and kind == "experience":
             try:
                 validate_missing_topic(origin, symbols, {"code_refs": []})
@@ -280,10 +365,10 @@ def generate_main_question(topic: Dict[str, Any], files: List[Dict[str, Any]], s
         problems.append(problem)
         hint = "上一次输出不合格：" + problem + "。请按规则重新出题和得分点。"
     by_rule = accepted is None and model_calls > 0
-    if accepted is None and model_calls == 0:
-        accepted = rule_question(kind, topic, ref)
     if accepted is None:
+        # 规则题由程序写好，得分点不再收短，免得丢掉一条
         accepted = rule_question(kind, topic, ref)
+        accepted = {k: (list(v) if isinstance(v, list) else v) for k, v in accepted.items()}
     refs = [{k: ref[k] for k in ("file", "start", "end", "symbol", "owner") if k in ref}] if ref.get("file") else []
     result = {
         **accepted,
