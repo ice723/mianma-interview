@@ -1,0 +1,37 @@
+"""从回答里抽出类名、方法名，到索引里核对。查不到的单独列出来，供复盘。"""
+
+from __future__ import annotations
+
+import re
+from typing import Dict, Iterable, List, Set
+
+CLASS_RE = re.compile(r"\b([A-Z][A-Za-z0-9]{2,})\b")
+BACKTICK_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)`")
+CALL_RE = re.compile(r"\b([a-z][A-Za-z0-9]{2,})\s*\(")
+
+SKIP = {
+    "JSON", "HTTP", "HTTPS", "SSE", "JWT", "API", "SQL", "PDF", "XML", "HTML",
+    "CSS", "URL", "URI", "DTO", "VO", "ID", "OK", "AI", "LLM", "RAG", "JD",
+    "Java", "Python", "Vue", "Spring", "Boot", "MySQL", "Redis", "Docker",
+    "GitHub", "Gitee", "Mock", "True", "False", "None", "String", "Override",
+}
+
+
+def extract_identifiers(answer: str) -> List[str]:
+    found: List[str] = []
+    seen: Set[str] = set()
+    for pattern in (BACKTICK_RE, CLASS_RE, CALL_RE):
+        for name in pattern.findall(answer or ""):
+            if name in SKIP or name in seen:
+                continue
+            seen.add(name)
+            found.append(name)
+    return found
+
+
+def check_identifiers(answer: str, symbol_names: Iterable[str]) -> Dict[str, List[str]]:
+    names = set(symbol_names)
+    mentioned = extract_identifiers(answer)
+    known = [name for name in mentioned if name in names]
+    unknown = [name for name in mentioned if name not in names]
+    return {"mentioned": mentioned, "known": known, "unknown": unknown}

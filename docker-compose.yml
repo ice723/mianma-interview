@@ -1,0 +1,73 @@
+# 面向 Windows Docker Desktop / WSL2。不用 8088，避免和另外两个项目冲突。
+services:
+  mysql:
+    image: mysql:8.0
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--innodb-buffer-pool-size=128M", "--performance-schema=OFF"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+    volumes:
+      - ./sql:/docker-entrypoint-initdb.d:ro
+      - mysql-data:/var/lib/mysql
+    ports:
+      - "3306:3306"
+    mem_limit: 400m
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  server:
+    build: ./java
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_APP_USER: mianma
+      MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      AGENT_BASE_URL: http://agent:8000
+      DATA_DIR: /data
+      JAVA_OPTS: -Xms96m -Xmx320m -XX:+UseSerialGC
+    volumes:
+      - app-data:/data
+    ports:
+      - "8081:8081"
+    mem_limit: 480m
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  agent:
+    build: ./agent
+    environment:
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      JAVA_BASE_URL: http://server:8081
+      LLM_MODE: ${LLM_MODE}
+      LLM_API_BASE: ${LLM_API_BASE}
+      LLM_API_KEY: ${LLM_API_KEY}
+      LLM_MODEL: ${LLM_MODEL}
+      LLM_TEMPERATURE: ${LLM_TEMPERATURE}
+      LLM_ENABLE_THINKING: ${LLM_ENABLE_THINKING}
+      DATA_DIR: /data
+      CHECKPOINT_PATH: /data/checkpoints.sqlite
+      EVENT_PATH: /data/events.sqlite
+      REPO_STORE: /data/repos
+    volumes:
+      - app-data:/data
+    ports:
+      - "8000:8000"
+    mem_limit: 400m
+    depends_on:
+      - server
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8090:80"
+    mem_limit: 64m
+    depends_on:
+      - server
+
+volumes:
+  mysql-data:
+  app-data:

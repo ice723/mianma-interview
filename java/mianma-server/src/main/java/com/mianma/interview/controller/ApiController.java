@@ -1,0 +1,152 @@
+package com.mianma.interview.controller;
+
+import com.mianma.common.api.ApiResponse;
+import com.mianma.common.security.LoginUser;
+import com.mianma.interview.client.AgentClient;
+import com.mianma.interview.entity.InterviewSession;
+import com.mianma.interview.entity.JobTarget;
+import com.mianma.interview.entity.RunTrace;
+import com.mianma.interview.service.InterviewService;
+import com.mianma.interview.service.TargetService;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+@RestController
+public class ApiController {
+    private final TargetService targetService;
+    private final InterviewService interviewService;
+    private final AgentClient agentClient;
+    private final ExecutorService ssePool = Executors.newCachedThreadPool();
+
+    public ApiController(TargetService targetService, InterviewService interviewService, AgentClient agentClient) {
+        this.targetService = targetService;
+        this.interviewService = interviewService;
+        this.agentClient = agentClient;
+    }
+
+    @GetMapping("/api/meta")
+    public ApiResponse<Map<String, Object>> meta() {
+        Map<String, Object> health;
+        try {
+            health = agentClient.health();
+        } catch (Exception ex) {
+            health = Map.of("status", "DOWN", "modelMode", "unknown");
+        }
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("modelMode", health.getOrDefault("modelMode", "unknown"));
+        map.put("agentStatus", health.getOrDefault("status", "DOWN"));
+        return ApiResponse.ok(map);
+    }
+
+    @GetMapping("/api/targets")
+    public ApiResponse<List<JobTarget>> targets(HttpServletRequest request) {
+        return ApiResponse.ok(targetService.list(current(request).getId()));
+    }
+
+    @PostMapping("/api/targets")
+    public ApiResponse<JobTarget> create(HttpServletRequest request,
+                                         @RequestParam String title,
+                                         @RequestParam String jdText,
+                                         @RequestParam(required = false) String resumeText,
+                                         @RequestParam(required = false) MultipartFile resumeFile,
+                                         @RequestParam(required = false) String repoUrl,
+                                         @RequestParam(required = false) MultipartFile repoZip) {
+        return ApiResponse.ok(targetService.create(current(request), title, jdText, resumeText, resumeFile, repoUrl, repoZip));
+    }
+
+    @GetMapping("/api/targets/{id}")
+    public ApiResponse<Map<String, Object>> target(HttpServletRequest request, @PathVariable Long id) {
+        return ApiResponse.ok(targetService.detail(current(request).getId(), id));
+    }
+
+    @GetMapping("/api/targets/{id}/sessions")
+    public ApiResponse<List<Map<String, Object>>> sessions(HttpServletRequest request, @PathVariable Long id) {
+        return ApiResponse.ok(interviewService.sessions(current(request).getId(), id));
+    }
+
+    @PostMapping("/api/targets/{id}/interviews")
+    public ApiResponse<InterviewSession> start(HttpServletRequest request, @PathVariable Long id) {
+        return ApiResponse.ok(interviewService.start(current(request), id));
+    }
+
+    @GetMapping("/api/interviews/{id}")
+    public ApiResponse<Map<String, Object>> interview(HttpServletRequest request, @PathVariable Long id) {
+        return ApiResponse.ok(interviewService.view(current(request).getId(), id));
+    }
+
+    @PostMapping("/api/interviews/{id}/answers")
+    public ApiResponse<Map<String, Object>> answer(HttpServletRequest request, @PathVariable Long id,
+                                                   @RequestBody Map<String, Object> body) {
+        Integer turnNo = body.get("turnNo") == null ? null : Integer.valueOf(String.valueOf(body.get("turnNo")));
+        String answer = body.get("answerText") == null ? "" : String.valueOf(body.get("answerText"));
+        return ApiResponse.ok(interviewService.submit(current(request), id, turnNo, answer));
+    }
+
+    @GetMapping("/api/weak-points")
+    public ApiResponse<?> weak(HttpServletRequest request) {
+        return ApiResponse.ok(interviewService.weakPoints(current(request).getId()));
+    }
+
+    @GetMapping("/api/interviews/{id}/trace")
+    public ApiResponse<List<RunTrace>> trace(HttpServletRequest request, @PathVariable Long id) {
+        return ApiResponse.ok(interviewService.traces(current(request).getId(), id));
+    }
+
+    @GetMapping(value = "/api/interviews/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter events(HttpServletRequest request, @PathVariable Long id) {
+        Long userId = current(request).getId();
+        SseEmitter emitter = new SseEmitter(0L);
+        ssePool.submit(() -> {
+            int lastSeq = 0;
+            try {
+                emitter.send(SseEmitter.event().name("ready").data("{}"));
+                for (int i = 0; i < 900; i++) {
+                    List<RunTrace> traces = interviewService.traces(userId, id);
+                    for (RunTrace item : traces) {
+                        if (item.getSeq() != null && item.getSeq() > lastSeq) {
+                            emitter.send(SseEmitter.event().name("step").data(item.getTitle()));
+                            lastSeq = item.getSeq();
+                        }
+                    }
+                    Map<String, Object> view = interviewService.view(userId, id);
+                    InterviewSession session = (InterviewSession) view.get("session");
+                    if ("WAITING_ANSWER".equals(session.getStatus()) || "FINISHED".equals(session.getStatus())
+                            || "FAILED".equals(session.getStatus())) {
+                        emitter.send(SseEmitter.event().name("status").data(session.getStatus()));
+                        if ("FINISHED".equals(session.getStatus()) || "FAILED".equals(session.getStatus())) {
+                            emitter.complete();
+                            return;
+                        }
+                    }
+                    Thread.sleep(500);
+                }
+                emitter.complete();
+            } catch (Exception ex) {
+                emitter.completeWithError(ex);
+            }
+        });
+        return emitter;
+    }
+
+    private LoginUser current(HttpServletRequest request) {
+        LoginUser user = new LoginUser();
+        String id = request.getHeader("X-User-Id");
+        if (id == null) {
+            throw new IllegalArgumentException("缺少登录用户");
+        }
+        user.setId(Long.parseLong(id));
+        user.setUsername(request.getHeader("X-Username"));
+        user.setDisplayName(request.getHeader("X-Display-Name"));
+        user.setRole(request.getHeader("X-User-Role"));
+        return user;
+    }
+}

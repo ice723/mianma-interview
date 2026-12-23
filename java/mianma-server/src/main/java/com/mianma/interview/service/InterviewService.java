@@ -1,0 +1,445 @@
+package com.mianma.interview.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mianma.common.security.LoginUser;
+import com.mianma.interview.client.AgentClient;
+import com.mianma.interview.entity.*;
+import com.mianma.interview.mapper.*;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.*;
+
+@Service
+public class InterviewService {
+    private final InterviewSessionMapper sessionMapper;
+    private final InterviewQuestionMapper questionMapper;
+    private final InterviewTurnMapper turnMapper;
+    private final AnswerEvaluationMapper evaluationMapper;
+    private final WeakPointMapper weakPointMapper;
+    private final GapItemMapper gapMapper;
+    private final RepoSourceMapper repoMapper;
+    private final ResumeMapper resumeMapper;
+    private final JobTargetMapper targetMapper;
+    private final RunTraceMapper traceMapper;
+    private final AccessService accessService;
+    private final AgentClient agentClient;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    public InterviewService(InterviewSessionMapper sessionMapper, InterviewQuestionMapper questionMapper,
+                            InterviewTurnMapper turnMapper, AnswerEvaluationMapper evaluationMapper,
+                            WeakPointMapper weakPointMapper, GapItemMapper gapMapper, RepoSourceMapper repoMapper,
+                            ResumeMapper resumeMapper, JobTargetMapper targetMapper, RunTraceMapper traceMapper,
+                            AccessService accessService, AgentClient agentClient) {
+        this.sessionMapper = sessionMapper;
+        this.questionMapper = questionMapper;
+        this.turnMapper = turnMapper;
+        this.evaluationMapper = evaluationMapper;
+        this.weakPointMapper = weakPointMapper;
+        this.gapMapper = gapMapper;
+        this.repoMapper = repoMapper;
+        this.resumeMapper = resumeMapper;
+        this.targetMapper = targetMapper;
+        this.traceMapper = traceMapper;
+        this.accessService = accessService;
+        this.agentClient = agentClient;
+    }
+
+    public InterviewSession start(LoginUser user, Long targetId) {
+        JobTarget target = accessService.requireTarget(user.getId(), targetId);
+        if (!"READY".equals(target.getStatus())) {
+            throw new IllegalArgumentException("对照还没完成，请稍后再开始面试");
+        }
+        RepoSource repo = repoMapper.selectOne(new LambdaQueryWrapper<RepoSource>().eq(RepoSource::getJobTargetId, targetId));
+        Resume resume = resumeMapper.selectOne(new LambdaQueryWrapper<Resume>().eq(Resume::getJobTargetId, targetId));
+        if (repo == null || resume == null || repo.getLocalRoot() == null || repo.getLocalRoot().isBlank()) {
+            throw new IllegalArgumentException("仓库还没解析完成，请稍后再开始面试");
+        }
+        InterviewSession session = new InterviewSession();
+        session.setUserId(user.getId());
+        session.setJobTargetId(targetId);
+        session.setRepoId(repo.getId());
+        session.setThreadId("iv-" + UUID.randomUUID().toString().replace("-", ""));
+        session.setStatus("STARTING");
+        session.setCurrentTurn(0);
+        session.setModelMode(target.getModelMode() == null ? "mock" : target.getModelMode());
+        session.setCreatedAt(LocalDateTime.now());
+        session.setUpdatedAt(LocalDateTime.now());
+        sessionMapper.insert(session);
+
+        List<GapItem> gaps = gapMapper.selectList(new LambdaQueryWrapper<GapItem>().eq(GapItem::getJobTargetId, targetId));
+        List<WeakPoint> weaks = weakPointMapper.selectList(new LambdaQueryWrapper<WeakPoint>()
+                .eq(WeakPoint::getUserId, user.getId())
+                .eq(WeakPoint::getRepoId, repo.getId())
+                .eq(WeakPoint::getStatus, "待复习"));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("threadId", session.getThreadId());
+        payload.put("sessionId", session.getId());
+        payload.put("repoRoot", repo.getLocalRoot());
+        payload.put("jdText", target.getJdText());
+        payload.put("resumeText", resume.getContentText());
+        payload.put("gaps", gaps.stream().map(this::gapMap).toList());
+        payload.put("weakPoints", weaks.stream().map(this::weakMap).toList());
+        agentClient.startInterview(payload);
+        return session;
+    }
+
+    public Map<String, Object> view(Long userId, Long sessionId) {
+        InterviewSession session = accessService.requireSession(userId, sessionId);
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("session", session);
+        InterviewQuestion question = null;
+        if (session.getCurrentTurn() != null && session.getCurrentTurn() > 0) {
+            question = questionMapper.selectOne(new LambdaQueryWrapper<InterviewQuestion>()
+                    .eq(InterviewQuestion::getSessionId, sessionId)
+                    .eq(InterviewQuestion::getTurnNo, session.getCurrentTurn()));
+        }
+        map.put("question", publicQuestion(question, "FINISHED".equals(session.getStatus())));
+        map.put("turns", turnMapper.selectList(new LambdaQueryWrapper<InterviewTurn>()
+                .eq(InterviewTurn::getSessionId, sessionId)
+                .orderByAsc(InterviewTurn::getTurnNo)));
+        if ("FINISHED".equals(session.getStatus())) {
+            map.put("report", readJson(session.getReportJson()));
+            map.put("questions", questionMapper.selectList(new LambdaQueryWrapper<InterviewQuestion>()
+                    .eq(InterviewQuestion::getSessionId, sessionId)
+                    .orderByAsc(InterviewQuestion::getTurnNo)));
+            map.put("evaluations", evaluationsOf(sessionId));
+        }
+        return map;
+    }
+
+    @Transactional
+    public Map<String, Object> submit(LoginUser user, Long sessionId, Integer turnNo, String answerText) {
+        InterviewSession session = accessService.requireSession(user.getId(), sessionId);
+        if (answerText == null || answerText.isBlank()) {
+            throw new IllegalArgumentException("回答不能为空");
+        }
+        InterviewTurn existed = turnMapper.selectOne(new LambdaQueryWrapper<InterviewTurn>()
+                .eq(InterviewTurn::getSessionId, sessionId)
+                .eq(InterviewTurn::getTurnNo, turnNo));
+        TurnGuard.Result result = TurnGuard.check(session.getCurrentTurn(), turnNo, existed != null);
+        if (result == TurnGuard.Result.OUT_OF_ORDER) {
+            throw new IllegalArgumentException("轮次不匹配，请按当前题目作答");
+        }
+        if (result == TurnGuard.Result.DUPLICATE) {
+            Map<String, Object> dup = new LinkedHashMap<>();
+            dup.put("duplicate", true);
+            dup.put("turnNo", turnNo);
+            return dup;
+        }
+        if (!"WAITING_ANSWER".equals(session.getStatus())) {
+            throw new IllegalArgumentException("当前不在等待回答");
+        }
+        InterviewQuestion question = questionMapper.selectOne(new LambdaQueryWrapper<InterviewQuestion>()
+                .eq(InterviewQuestion::getSessionId, sessionId)
+                .eq(InterviewQuestion::getTurnNo, turnNo));
+        InterviewTurn turn = new InterviewTurn();
+        turn.setSessionId(sessionId);
+        turn.setQuestionId(question == null ? null : question.getId());
+        turn.setTurnNo(turnNo);
+        turn.setAnswerText(answerText);
+        turn.setSubmittedAt(LocalDateTime.now());
+        try {
+            turnMapper.insert(turn);
+        } catch (DuplicateKeyException ex) {
+            Map<String, Object> dup = new LinkedHashMap<>();
+            dup.put("duplicate", true);
+            dup.put("turnNo", turnNo);
+            return dup;
+        }
+        session.setStatus("SCORING");
+        sessionMapper.updateById(session);
+        Map<String, Object> resume = new LinkedHashMap<>();
+        resume.put("turnNo", turnNo);
+        resume.put("answerText", answerText);
+        agentClient.resume(session.getThreadId(), resume);
+        Map<String, Object> ok = new LinkedHashMap<>();
+        ok.put("duplicate", false);
+        ok.put("turnNo", turnNo);
+        return ok;
+    }
+
+    @Transactional
+    public void onWaiting(Long sessionId, Map<String, Object> payload) {
+        InterviewSession session = sessionMapper.selectById(sessionId);
+        if (session == null) {
+            throw new IllegalArgumentException("面试场次不存在");
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> question = (Map<String, Object>) payload.get("question");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rubric = (Map<String, Object>) payload.getOrDefault("rubric", Map.of());
+        int turnNo = Integer.parseInt(String.valueOf(payload.get("turnNo")));
+        InterviewQuestion existed = questionMapper.selectOne(new LambdaQueryWrapper<InterviewQuestion>()
+                .eq(InterviewQuestion::getSessionId, sessionId)
+                .eq(InterviewQuestion::getTurnNo, turnNo));
+        // interrupt 恢复时节点会重跑，同一轮题目只写一次
+        if (existed == null) {
+            InterviewQuestion row = new InterviewQuestion();
+            row.setSessionId(sessionId);
+            row.setTurnNo(turnNo);
+            row.setQuestionText(String.valueOf(question.get("questionText")));
+            row.setTopic(String.valueOf(question.getOrDefault("topic", "")));
+            row.setIsFollowup(Boolean.TRUE.equals(question.get("isFollowup")) ? 1 : 0);
+            try {
+                row.setCodeRefs(objectMapper.writeValueAsString(question.get("codeRefs")));
+                row.setRubricJson(objectMapper.writeValueAsString(rubric));
+            } catch (Exception ex) {
+                throw new IllegalStateException("保存题目失败");
+            }
+            row.setSnippet(question.get("snippet") == null ? "" : String.valueOf(question.get("snippet")));
+            questionMapper.insert(row);
+        }
+        session.setCurrentTurn(turnNo);
+        session.setStatus("WAITING_ANSWER");
+        session.setModelMode(String.valueOf(payload.getOrDefault("modelMode", session.getModelMode())));
+        session.setUpdatedAt(LocalDateTime.now());
+        sessionMapper.updateById(session);
+    }
+
+    @Transactional
+    @SuppressWarnings("unchecked")
+    public void onComplete(Long sessionId, Map<String, Object> payload) {
+        InterviewSession session = sessionMapper.selectById(sessionId);
+        if (session == null) {
+            throw new IllegalArgumentException("面试场次不存在");
+        }
+        Map<String, Object> report = (Map<String, Object>) payload.get("report");
+        try {
+            session.setReportJson(objectMapper.writeValueAsString(report));
+        } catch (Exception ex) {
+            throw new IllegalStateException("保存报告失败");
+        }
+        Object total = report.get("totalScore");
+        if (total != null && !"null".equals(String.valueOf(total))) {
+            session.setTotalScore(new BigDecimal(String.valueOf(total)));
+        } else {
+            session.setTotalScore(null);
+        }
+        session.setGrade(String.valueOf(report.getOrDefault("grade", "无法评分")));
+        session.setStatus("FINISHED");
+        session.setModelMode(String.valueOf(payload.getOrDefault("modelMode", session.getModelMode())));
+        session.setUpdatedAt(LocalDateTime.now());
+        sessionMapper.updateById(session);
+        persistEvaluations(session, report);
+        persistWeakPoints(session, report);
+    }
+
+    public void onTrace(Map<String, Object> body) {
+        String runId = String.valueOf(body.get("runId"));
+        Long count = traceMapper.selectCount(new LambdaQueryWrapper<RunTrace>().eq(RunTrace::getRunId, runId));
+        RunTrace trace = new RunTrace();
+        trace.setRunId(runId);
+        Object sid = body.get("sessionId");
+        trace.setSessionId(sid == null ? null : Long.valueOf(String.valueOf(sid)));
+        trace.setSeq(count.intValue() + 1);
+        trace.setNodeName(String.valueOf(body.getOrDefault("nodeName", "")));
+        trace.setTitle(String.valueOf(body.getOrDefault("title", "")));
+        try {
+            trace.setDetailJson(objectMapper.writeValueAsString(body.get("detail")));
+        } catch (Exception ex) {
+            trace.setDetailJson("{}");
+        }
+        trace.setCreatedAt(LocalDateTime.now());
+        traceMapper.insert(trace);
+    }
+
+    public List<RunTrace> traces(Long userId, Long sessionId) {
+        InterviewSession session = accessService.requireSession(userId, sessionId);
+        return traceMapper.selectList(new LambdaQueryWrapper<RunTrace>()
+                .eq(RunTrace::getRunId, session.getThreadId())
+                .orderByAsc(RunTrace::getSeq));
+    }
+
+    public List<WeakPoint> weakPoints(Long userId) {
+        return weakPointMapper.selectList(new LambdaQueryWrapper<WeakPoint>()
+                .eq(WeakPoint::getUserId, userId)
+                .orderByDesc(WeakPoint::getLastSeenAt));
+    }
+
+    public List<Map<String, Object>> sessions(Long userId, Long targetId) {
+        accessService.requireTarget(userId, targetId);
+        List<InterviewSession> rows = sessionMapper.selectList(new LambdaQueryWrapper<InterviewSession>()
+                .eq(InterviewSession::getUserId, userId)
+                .eq(InterviewSession::getJobTargetId, targetId)
+                .orderByAsc(InterviewSession::getId));
+        List<Map<String, Object>> list = new ArrayList<>();
+        int seq = 1;
+        for (InterviewSession row : rows) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", row.getId());
+            item.put("seq", seq++);
+            item.put("status", row.getStatus());
+            item.put("grade", row.getGrade());
+            item.put("totalScore", row.getTotalScore());
+            item.put("modelMode", row.getModelMode());
+            item.put("currentTurn", row.getCurrentTurn());
+            list.add(item);
+        }
+        Collections.reverse(list);
+        return list;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void persistEvaluations(InterviewSession session, Map<String, Object> report) {
+        List<Map<String, Object>> evaluations = (List<Map<String, Object>>) report.getOrDefault("evaluations", List.of());
+        for (Map<String, Object> item : evaluations) {
+            int turnNo = Integer.parseInt(String.valueOf(item.get("turn_no")));
+            InterviewTurn turn = turnMapper.selectOne(new LambdaQueryWrapper<InterviewTurn>()
+                    .eq(InterviewTurn::getSessionId, session.getId())
+                    .eq(InterviewTurn::getTurnNo, turnNo));
+            if (turn == null) {
+                continue;
+            }
+            AnswerEvaluation existed = evaluationMapper.selectOne(new LambdaQueryWrapper<AnswerEvaluation>()
+                    .eq(AnswerEvaluation::getTurnId, turn.getId()));
+            if (existed != null) {
+                continue;
+            }
+            AnswerEvaluation row = new AnswerEvaluation();
+            row.setTurnId(turn.getId());
+            row.setStatus(String.valueOf(item.getOrDefault("status", "INCOMPLETE")));
+            Object score = item.get("score");
+            row.setScore(score == null || "null".equals(String.valueOf(score)) ? null : new BigDecimal(String.valueOf(score)));
+            row.setGrade(item.get("grade") == null ? null : String.valueOf(item.get("grade")));
+            try {
+                row.setCoveredPoints(objectMapper.writeValueAsString(item.get("covered_points")));
+                row.setMissedPoints(objectMapper.writeValueAsString(item.get("missed_points")));
+                row.setIncorrectClaims(objectMapper.writeValueAsString(item.get("incorrect_claims")));
+                row.setUnknownIdentifiers(objectMapper.writeValueAsString(item.get("unknown_identifiers")));
+            } catch (Exception ignored) {
+            }
+            row.setCommentText(item.get("comment") == null ? "" : String.valueOf(item.get("comment")));
+            evaluationMapper.insert(row);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void persistWeakPoints(InterviewSession session, Map<String, Object> report) {
+        List<Map<String, Object>> weaks = (List<Map<String, Object>>) report.getOrDefault("weakPoints", List.of());
+        for (Map<String, Object> item : weaks) {
+            String point = String.valueOf(item.get("point_text"));
+            WeakPoint existed = weakPointMapper.selectOne(new LambdaQueryWrapper<WeakPoint>()
+                    .eq(WeakPoint::getUserId, session.getUserId())
+                    .eq(WeakPoint::getRepoId, session.getRepoId())
+                    .eq(WeakPoint::getPointText, point)
+                    .last("LIMIT 1"));
+            if (existed == null) {
+                WeakPoint row = new WeakPoint();
+                row.setUserId(session.getUserId());
+                row.setRepoId(session.getRepoId());
+                row.setTopic(String.valueOf(item.getOrDefault("topic", "")));
+                row.setPointText(point);
+                try {
+                    row.setCodeRef(objectMapper.writeValueAsString(item.get("code_ref")));
+                } catch (Exception ex) {
+                    row.setCodeRef("{}");
+                }
+                row.setMissCount(1);
+                row.setStatus("待复习");
+                row.setLastSeenAt(LocalDateTime.now());
+                weakPointMapper.insert(row);
+            } else {
+                existed.setMissCount(existed.getMissCount() + 1);
+                existed.setStatus("待复习");
+                existed.setLastSeenAt(LocalDateTime.now());
+                weakPointMapper.updateById(existed);
+            }
+        }
+        // 本场覆盖到的旧薄弱点，标成已掌握，下一场就不再优先
+        List<Map<String, Object>> evaluations = (List<Map<String, Object>>) report.getOrDefault("evaluations", List.of());
+        Set<String> covered = new HashSet<>();
+        for (Map<String, Object> item : evaluations) {
+            Object points = item.get("covered_points");
+            if (points instanceof List<?> list) {
+                for (Object p : list) {
+                    covered.add(String.valueOf(p));
+                }
+            }
+        }
+        List<WeakPoint> old = weakPointMapper.selectList(new LambdaQueryWrapper<WeakPoint>()
+                .eq(WeakPoint::getUserId, session.getUserId())
+                .eq(WeakPoint::getRepoId, session.getRepoId())
+                .eq(WeakPoint::getStatus, "待复习"));
+        for (WeakPoint item : old) {
+            if (covered.contains(item.getPointText())) {
+                item.setStatus("已掌握");
+                weakPointMapper.updateById(item);
+            }
+        }
+    }
+
+    private Map<String, Object> publicQuestion(InterviewQuestion question, boolean finished) {
+        if (question == null) {
+            return null;
+        }
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("turnNo", question.getTurnNo());
+        map.put("topic", question.getTopic());
+        map.put("questionText", question.getQuestionText());
+        map.put("codeRefs", readJson(question.getCodeRefs()));
+        map.put("snippet", question.getSnippet());
+        map.put("isFollowup", question.getIsFollowup() != null && question.getIsFollowup() == 1);
+        if (finished) {
+            map.put("rubric", readJson(question.getRubricJson()));
+        }
+        return map;
+    }
+
+    private List<Map<String, Object>> evaluationsOf(Long sessionId) {
+        List<InterviewTurn> turns = turnMapper.selectList(new LambdaQueryWrapper<InterviewTurn>()
+                .eq(InterviewTurn::getSessionId, sessionId));
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (InterviewTurn turn : turns) {
+            AnswerEvaluation evaluation = evaluationMapper.selectOne(new LambdaQueryWrapper<AnswerEvaluation>()
+                    .eq(AnswerEvaluation::getTurnId, turn.getId()));
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("turnNo", turn.getTurnNo());
+            row.put("answerText", turn.getAnswerText());
+            row.put("evaluation", evaluation);
+            list.add(row);
+        }
+        return list;
+    }
+
+    private Map<String, Object> gapMap(GapItem gap) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("requirement", gap.getRequirementText());
+        map.put("status", gap.getStatus());
+        Object evidence = readJson(gap.getCodeEvidence());
+        if (evidence instanceof Map<?, ?> packed) {
+            map.put("code_evidence", packed.get("items"));
+            map.put("compare_evidence", packed.get("compare"));
+        } else {
+            map.put("code_evidence", evidence);
+            map.put("compare_evidence", List.of());
+        }
+        map.put("note", gap.getNote());
+        return map;
+    }
+
+    private Map<String, Object> weakMap(WeakPoint weak) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("topic", weak.getTopic());
+        map.put("point_text", weak.getPointText());
+        map.put("status", weak.getStatus());
+        map.put("code_ref", readJson(weak.getCodeRef()));
+        return map;
+    }
+
+    private Object readJson(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(text, new TypeReference<Object>() {});
+        } catch (Exception ex) {
+            return text;
+        }
+    }
+}

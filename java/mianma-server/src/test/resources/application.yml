@@ -1,0 +1,19 @@
+server:
+  port: 0
+
+spring:
+  datasource:
+    url: jdbc:h2:mem:mianma;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema-h2.sql
+
+mianma:
+  jwt-secret: change-me-jwt-secret-at-least-32-bytes!!
+  internal-token: change-me-internal-token
+  agent-base-url: http://127.0.0.1:8000
+  data-dir: ./target/test-data

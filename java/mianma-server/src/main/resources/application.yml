@@ -1,0 +1,43 @@
+server:
+  port: ${SERVER_PORT:8081}
+
+spring:
+  application:
+    name: mianma-server
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 25MB
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            connectTimeout: 3000
+            readTimeout: 180000
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/mianma?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: ${MYSQL_APP_USER:mianma}
+    password: ${MYSQL_APP_PASSWORD:change-me-app}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+
+mianma:
+  jwt-secret: ${JWT_SECRET:change-me-jwt-secret-at-least-32-bytes!!}
+  jwt-ttl-seconds: 86400
+  internal-token: ${INTERNAL_TOKEN:change-me-internal-token}
+  agent-base-url: ${AGENT_BASE_URL:http://127.0.0.1:8000}
+  data-dir: ${DATA_DIR:./data}
+  rate-limit-per-minute: ${RATE_LIMIT_PER_MINUTE:180}
+  login-rate-limit-per-minute: ${LOGIN_RATE_LIMIT_PER_MINUTE:10}
+  model-rate-limit-per-minute: ${MODEL_RATE_LIMIT_PER_MINUTE:30}
+  agent-circuit-failures: ${AGENT_CIRCUIT_FAILURES:4}
+  agent-circuit-open-seconds: ${AGENT_CIRCUIT_OPEN_SECONDS:20}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
