@@ -10,6 +10,11 @@ set -a
 . ./.env
 set +a
 export DATA_DIR="${DATA_DIR:-$ROOT/data}"
+# .env 里的 ./data 是相对路径，Java 和 Python 的工作目录不同，统一转成仓库根目录下的绝对路径
+case "$DATA_DIR" in
+  /*) ;;
+  *) DATA_DIR="$ROOT/${DATA_DIR#./}" ;;
+esac
 export CHECKPOINT_PATH="$DATA_DIR/checkpoints.sqlite"
 export EVENT_PATH="$DATA_DIR/events.sqlite"
 export REPO_STORE="$DATA_DIR/repos"

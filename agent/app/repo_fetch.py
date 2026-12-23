@@ -79,13 +79,8 @@ def _get(url: str, timeout: float = 30) -> httpx.Response:
         hops = 0
         while resp.is_redirect and hops < 3:
             location = resp.headers.get("location") or ""
-            parsed = urlparse(location if location.startswith("http") else url)
-            host = (urlparse(location).hostname or parsed.hostname or "").lower()
-            if host and host not in ALLOWED_HOSTS and host not in {
-                "api.github.com", "codeload.github.com", "github.com", "gitee.com",
-            }:
-                raise RepoRejected(f"拒绝跳转到未允许的地址：{host}")
-            resp = client.get(location, headers={"User-Agent": "mianma-interview"})
+            target = _checked_redirect(str(resp.url), location)
+            resp = client.get(target, headers={"User-Agent": "mianma-interview"})
             hops += 1
         return resp
 
