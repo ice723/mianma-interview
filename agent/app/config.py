@@ -46,6 +46,8 @@ class Settings:
     llm_model = env("LLM_MODEL", "Qwen/Qwen3-8B")
     llm_temperature = float(env("LLM_TEMPERATURE", "0.1"))
     llm_enable_thinking = env("LLM_ENABLE_THINKING", "0") in {"1", "true", "yes"}
+    llm_max_tokens = env_int("LLM_MAX_TOKENS", 2048)
+    llm_timeout_seconds = env_int("LLM_TIMEOUT_SECONDS", 90)
 
     # 仓库安全上限。学生笔记本和演示仓库都够用，避免 zip 炸弹把磁盘打满。
     max_zip_bytes = env_int("MAX_ZIP_BYTES", 20 * 1024 * 1024)
