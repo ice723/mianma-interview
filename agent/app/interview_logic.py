@@ -129,7 +129,7 @@ def generate_question(topic: Dict[str, Any], files: List[Dict[str, Any]],
     fallback = _rule_question(topic, snippets, followup_of)
     try:
         _validate_question(fallback, topic, files, symbols)
-    except CiteError:
+    except CiteError as fallback_error:
         if fallback.get("code_refs"):
             ref = fallback["code_refs"][0]
             fallback["question"] = (
@@ -137,6 +137,35 @@ def generate_question(topic: Dict[str, Any], files: List[Dict[str, Any]],
                 f"讲解 `{ref.get('symbol')}` 在项目里负责什么。"
             )
             validate_refs(fallback["code_refs"], files, symbols, fallback["question"])
+        elif "其实有相关实现" in str(fallback_error):
+            # 对照结果认为代码里没有证据，但索引里能按关键词或语言找到相关符号。
+            # 这时不再坚持“没有找到”，改成引用其中一个相关符号来提问，避免整场面试失败。
+            from app.topic_match import related_symbols
+            origin = topic.get("origin_topic") or topic.get("topic") or ""
+            hits = related_symbols(origin, symbols)
+            item = hits[0]
+            ref = {
+                "file": item["file_path"],
+                "start": item["start_line"],
+                "end": item["end_line"],
+                "symbol": item["symbol_name"],
+                "owner": item.get("owner") or "",
+            }
+            label = f"{ref['owner']}.{ref['symbol']}" if ref["owner"] and ref["owner"] != ref["symbol"] else ref["symbol"]
+            if followup_of:
+                fallback["question"] = (
+                    f"你刚才的回答还不够具体。请继续结合 `{label}`（{ref['file']} 第 {ref['start']}-{ref['end']} 行）"
+                    f"说明它的输入、关键步骤和失败时怎么处理。"
+                )
+            else:
+                fallback["question"] = (
+                    f"请打开 `{ref['file']}` 第 {ref['start']}-{ref['end']} 行，讲解 `{label}` 在项目里负责什么，"
+                    f"一次调用会经过哪些步骤。"
+                )
+            fallback["code_refs"] = [ref]
+            fallback["must_points"] = [f"说明 {ref['symbol']} 的职责", "结合引用行号讲清主要步骤"]
+            validate_refs(fallback["code_refs"], files, symbols, fallback["question"])
+            topic = {**topic, "question_kind": "code", "missing_code": False}
         else:
             _validate_question(fallback, topic, files, symbols)
     fallback["cite_attempts"] = 3
