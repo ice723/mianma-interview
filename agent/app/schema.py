@@ -21,8 +21,8 @@ def require_list(payload: Dict[str, Any], key: str) -> None:
 
 
 def check_question(payload: Dict[str, Any]) -> None:
-    require_keys(payload, ("question", "code_refs", "must_points"))
-    require_list(payload, "code_refs")
+    # 代码引用由程序按选题结果决定，模型不需要返回 code_refs
+    require_keys(payload, ("question", "must_points"))
     require_list(payload, "must_points")
     if not str(payload.get("question") or "").strip():
         raise SchemaError("question 不能为空")

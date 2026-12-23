@@ -480,6 +480,11 @@ public class InterviewService {
         map.put("codeRefs", readJson(question.getCodeRefs()));
         map.put("snippet", question.getSnippet());
         map.put("isFollowup", question.getIsFollowup() != null && question.getIsFollowup() == 1);
+        // 背景信息（JD 要求、简历写法、对照结论、代码位置）和得分点存在同一列；面试中只给出背景，不给得分点
+        Object rubric = readJson(question.getRubricJson());
+        if (rubric instanceof Map<?, ?> rubricMap && rubricMap.get("context") != null) {
+            map.put("context", rubricMap.get("context"));
+        }
         if (finished) {
             map.put("rubric", readJson(question.getRubricJson()));
         }

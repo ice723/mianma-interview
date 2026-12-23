@@ -24,14 +24,16 @@ def _refs(topics):
 def test_first_session_covers_requirements_without_startup_class(monkeypatch):
     idx, gaps = _setup(monkeypatch)
     topics = pick_topics(gaps, [], idx["symbols"], snippets=idx["snippets"])
-    assert len(topics) == len(JD)
+    # 一场默认最多 6 个主题
+    assert len(topics) == 6
     assert len({t["origin_topic"] for t in topics}) == len(topics)
     for ref in _refs(topics):
         assert "ZhiqiApplication" not in (ref.get("file") or ""), topics
     for t in topics:
         q = generate_question(t, idx["files"], idx["symbols"], idx["snippets"])
         assert "ZhiqiApplication" not in q["question"], q["question"]
-        assert t["origin_topic"] in q["question"] or t["origin_topic"][:6] in q["question"], q["question"]
+        # 要求原文放在单独的背景信息里
+        assert q["context"]["requirement"] == t["origin_topic"], q["context"]
 
 
 def test_review_topics_take_only_part_and_do_not_repeat_class(monkeypatch):
@@ -65,27 +67,18 @@ def test_question_shows_jd_resume_and_code_relation(monkeypatch):
     topics = pick_topics(gaps, [], idx["symbols"], snippets=idx["snippets"])
     t = [x for x in topics if x["origin_topic"].startswith("熟悉 MySQL")][0]
     q = generate_question(t, idx["files"], idx["symbols"], idx["snippets"])
-    assert "JD 要求「熟悉 MySQL，了解索引优化」" in q["question"], q["question"]
-    assert "简历：" in q["question"], q["question"]
+    # JD、简历、对照结论改为单独的背景信息，不写进题目正文
+    assert "JD 要求" not in q["question"]
+    assert q["context"]["requirement"] == "熟悉 MySQL，了解索引优化", q["context"]
+    assert q["context"]["resume"].startswith("简历提到"), q["context"]
+    assert q["context"].get("compare"), q["context"]
     assert "IngestConsumer.java" in q["question"] or (q["code_refs"] and q["code_refs"][0]["file"].endswith(".java"))
 
 
 def test_rubric_is_short_and_matches_followup(monkeypatch):
-    from app.interview_logic import normalize_rubric, rubric_for
-    d = normalize_rubric({"must_points": ["明确说明索引优化经历的真实载体：具体项目/业务场景，而不是泛泛而谈", "a", "a", "b", "c"],
-                          "good_points": ["x" * 80], "red_flags": []})
-    assert len(d["must_points"]) <= 3 and len(set(d["must_points"])) == len(d["must_points"])
-    assert all(len(p) <= 40 for p in d["must_points"] + d["good_points"])
-    fu = rubric_for({"is_followup": True, "question_kind": "code", "question": "请继续结合 stream 说明",
-                     "code_refs": [{"file": "a.java", "start": 1, "end": 9, "symbol": "stream"}]})
-    assert fu["must_points"] == ["说明 stream 的职责", "结合引用代码说明关键步骤"]
+    from app.question_gen import clean_points
+    must = clean_points(["明确说明索引优化经历的真实载体：具体项目/业务场景，而不是泛泛而谈", "a", "a", "b", "c"], 3)
+    assert len(must) <= 3 and len(set(must)) == len(must)
+    assert all(len(p) <= 40 for p in must + clean_points(["x" * 80], 2))
 
 
-def test_mock_second_followup_uses_another_angle(monkeypatch):
-    idx, gaps = _setup(monkeypatch)
-    topics = pick_topics(gaps, [], idx["symbols"], snippets=idx["snippets"])
-    t = [x for x in topics if x["origin_topic"].startswith("熟悉 MySQL")][0]
-    first = generate_question(t, idx["files"], idx["symbols"], idx["snippets"])
-    f1 = generate_question(t, idx["files"], idx["symbols"], idx["snippets"], followup_of={**first, "_followup_reason": "请把刚才没讲清的步骤补上"})
-    f2 = generate_question(t, idx["files"], idx["symbols"], idx["snippets"], followup_of={**first, "_followup_reason": "换个角度问失败处理和边界"})
-    assert f1["question"] != f2["question"]

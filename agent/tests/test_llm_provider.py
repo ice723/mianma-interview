@@ -92,3 +92,13 @@ def test_timeout_is_retried_then_fails(monkeypatch):
         pass
     assert len(seen) == 3
     assert seen[0]["timeout"] == 90
+
+
+def test_explicit_thinking_style_overrides_proxy_url(monkeypatch):
+    monkeypatch.setattr(config.settings, "llm_thinking_style", "deepseek")
+    _setup(monkeypatch, "http://127.0.0.1:18091/v1")
+    calls = _capture(monkeypatch, [_Resp()])
+    chat_json([{"role": "user", "content": "hi"}], Usage())
+    body = calls[0]["json"]
+    assert body["thinking"] == {"type": "disabled"}
+    assert "enable_thinking" not in body

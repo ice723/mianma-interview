@@ -28,6 +28,14 @@ def is_deepseek(api_base: str) -> bool:
     return "deepseek.com" in (api_base or "").lower()
 
 
+def thinking_style(api_base: str, configured: str = "auto") -> str:
+    """返回 deepseek 或 siliconflow。显式配置优先，auto 时按域名判断。"""
+    style = (configured or "auto").strip().lower()
+    if style in {"deepseek", "siliconflow"}:
+        return style
+    return "deepseek" if is_deepseek(api_base) else "siliconflow"
+
+
 
 
 def extract_json(text: str) -> Optional[Dict[str, Any]]:
@@ -81,7 +89,7 @@ def chat_json(messages: List[Dict[str, str]], usage: Usage,
         "messages": messages,
         "response_format": {"type": "json_object"},
     }
-    if is_deepseek(settings.llm_api_base):
+    if thinking_style(settings.llm_api_base, settings.llm_thinking_style) == "deepseek":
         # DeepSeek 默认开启思考模式，按官方文档用 thinking.type 关闭
         payload["thinking"] = {"type": "enabled" if settings.llm_enable_thinking else "disabled"}
     elif not settings.llm_enable_thinking:

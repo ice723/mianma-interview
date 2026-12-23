@@ -8,6 +8,9 @@
     </div>
     <div class="card" v-if="view.question">
       <div class="muted">{{ view.question.topic }} <span v-if="view.question.isFollowup" class="tag">追问</span></div>
+      <ul v-if="contextLines.length" class="context">
+        <li v-for="(line, idx) in contextLines" :key="'ctx' + idx">{{ line }}</li>
+      </ul>
       <h3>{{ view.question.questionText }}</h3>
       <div v-if="refs.length">
         <div>对照位置：</div>
@@ -52,6 +55,18 @@ const refs = computed(() => {
   return [];
 });
 
+const CONTEXT_LABELS: Record<string, string> = {
+  requirement: "JD 要求",
+  resume: "简历",
+  compare: "对照结论",
+  review: "上一场没讲清",
+  code: "代码位置",
+};
+const contextLines = computed(() => {
+  const ctx = view.value?.question?.context || {};
+  return Object.keys(CONTEXT_LABELS).filter((k) => ctx[k]).map((k) => `${CONTEXT_LABELS[k]}：${ctx[k]}`);
+});
+
 async function load() {
   const { data } = await http.get(`/interviews/${route.params.id}`);
   view.value = data.data;
@@ -91,5 +106,6 @@ onUnmounted(() => {
 <style scoped>
 .err { color: #a33; }
 .mock-inline { color: #8a4b12; font-weight: 700; }
+.context { margin: 6px 0; padding: 6px 10px; list-style: none; background: #f6f7f9; border-radius: 6px; font-size: 13px; color: #555; }
 ul { margin: 6px 0 10px 18px; padding: 0; }
 </style>

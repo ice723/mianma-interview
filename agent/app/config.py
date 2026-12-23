@@ -48,6 +48,13 @@ class Settings:
     llm_enable_thinking = env("LLM_ENABLE_THINKING", "0") in {"1", "true", "yes"}
     llm_max_tokens = env_int("LLM_MAX_TOKENS", 2048)
     llm_timeout_seconds = env_int("LLM_TIMEOUT_SECONDS", 90)
+    # 关闭思考模式时用哪种写法：auto 按接口域名判断（deepseek.com 用 thinking.type，其他用 enable_thinking）；
+    # 经本地代理访问 DeepSeek 时域名不是 deepseek.com，要显式设为 deepseek。可选 auto | deepseek | siliconflow
+    llm_thinking_style = env("LLM_THINKING_STYLE", "auto").lower()
+
+    # 一场面试的上限：默认最多 6 个主题、12 轮（含追问），到上限正常结束并生成报告
+    interview_max_topics = env_int("INTERVIEW_MAX_TOPICS", 6)
+    interview_max_turns = env_int("INTERVIEW_MAX_TURNS", 12)
 
     # 仓库安全上限。学生笔记本和演示仓库都够用，避免 zip 炸弹把磁盘打满。
     max_zip_bytes = env_int("MAX_ZIP_BYTES", 20 * 1024 * 1024)
