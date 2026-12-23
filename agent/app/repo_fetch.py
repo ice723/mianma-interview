@@ -90,6 +90,23 @@ def _get(url: str, timeout: float = 30) -> httpx.Response:
         return resp
 
 
+DOWNLOAD_HOSTS = ALLOWED_HOSTS | {
+    "api.github.com", "codeload.github.com",
+    # GitHub 下载 zip 时可能跳到它自己的对象存储
+    "codeload.githubusercontent.com", "objects.githubusercontent.com",
+}
+
+
+def _checked_redirect(current: str, location: str) -> str:
+    target = str(httpx.URL(current).join(location))
+    parsed = urlparse(target)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or host not in DOWNLOAD_HOSTS or parsed.port not in (None, 443):
+        raise RepoRejected(f"拒绝跳转到未允许的地址：{host or target}")
+    _assert_public_host(host)
+    return target
+
+
 def resolve_commit(platform: str, owner: str, repo: str) -> Tuple[str, str]:
     if platform == "github":
         meta = _get(f"https://api.github.com/repos/{owner}/{repo}")
@@ -130,17 +147,26 @@ def download_repo(url: str, dest_dir: Path) -> Dict[str, str]:
         zip_url = f"https://codeload.github.com/{owner}/{repo}/zip/{sha}"
     else:
         zip_url = f"https://gitee.com/{owner}/{repo}/repository/archive/{sha}.zip"
-    with httpx.Client(follow_redirects=True, timeout=60) as client:
-        with client.stream("GET", zip_url, headers={"User-Agent": "mianma-interview"}) as resp:
-            if resp.status_code >= 400:
-                raise RepoRejected(f"下载仓库失败 HTTP {resp.status_code}")
-            written = 0
-            with open(zip_path, "wb") as out:
-                for chunk in resp.iter_bytes():
-                    written += len(chunk)
-                    if written > settings.max_zip_bytes:
-                        raise ZipRejected("下载的压缩包超过大小上限")
-                    out.write(chunk)
+    # 下载 zip 也可能跳转（例如 codeload 跳到对象存储），每一跳都检查协议和主机
+    current = zip_url
+    with httpx.Client(follow_redirects=False, timeout=60) as client:
+        for _ in range(4):
+            with client.stream("GET", current, headers={"User-Agent": "mianma-interview"}) as resp:
+                if resp.is_redirect:
+                    current = _checked_redirect(current, resp.headers.get("location") or "")
+                    continue
+                if resp.status_code >= 400:
+                    raise RepoRejected(f"下载仓库失败 HTTP {resp.status_code}")
+                written = 0
+                with open(zip_path, "wb") as out:
+                    for chunk in resp.iter_bytes():
+                        written += len(chunk)
+                        if written > settings.max_zip_bytes:
+                            raise ZipRejected("下载的压缩包超过大小上限")
+                        out.write(chunk)
+            break
+        else:
+            raise RepoRejected("下载仓库时跳转次数过多")
     extract_dir = dest_dir / "src"
     if extract_dir.exists():
         _rmtree(extract_dir)
