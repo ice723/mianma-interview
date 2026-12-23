@@ -38,3 +38,13 @@ def test_resume_only_topic_falls_back_without_crashing(monkeypatch):
     assert q["code_refs"] and q["code_refs"][0]["symbol"] in {"login", "checkPassword"}
     assert "没有找到" not in q["question"]
     interview_logic._validate_question(q, {**TOPIC, "question_kind": "code"}, FILES, SYMBOLS)
+
+
+def test_followup_reuses_parent_refs_when_topic_has_no_code(monkeypatch):
+    monkeypatch.setattr(interview_logic.settings, "llm_mode", "mock")
+    parent = generate_question(TOPIC, FILES, SYMBOLS, SNIPPETS)
+    parent["turn_no"] = 1
+    q = generate_question(TOPIC, FILES, SYMBOLS, SNIPPETS, followup_of=parent, last_answer="不知道")
+    assert q["code_refs"], q
+    assert q["code_refs"][0]["file"] == parent["code_refs"][0]["file"]
+    interview_logic._validate_question(q, {**TOPIC, "question_kind": "code"}, FILES, SYMBOLS)

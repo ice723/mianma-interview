@@ -249,7 +249,19 @@ def _rule_question(topic: Dict[str, Any], snippets: Dict[str, str],
     label = f"{owner}.{symbol}" if owner and owner != symbol else symbol
     weak = topic.get("weak_point")
     origin = topic.get("origin_topic") or topic.get("topic") or symbol
+    parent_refs = (followup_of or {}).get("code_refs") or []
+    if not path and parent_refs and parent_refs[0].get("file"):
+        # 主题本身没有代码位置，但上一题已经引用了校验过的代码（例如兜底时改成了代码题），追问沿用这份引用
+        ref = parent_refs[0]
+        symbol = ref.get("symbol") or symbol
+        path = ref.get("file") or ""
+        start = int(ref.get("start") or 1)
+        end = int(ref.get("end") or start)
+        owner = ref.get("owner") or ""
+        label = f"{owner}.{symbol}" if owner and owner != symbol else symbol
     missing = topic.get("question_kind") == "missing_impl" or topic.get("missing_code")
+    if missing and path and (followup_of or {}).get("question_kind") == "code":
+        missing = False
     compare = topic.get("compare_evidence") or []
     if followup_of:
         if missing and not (followup_of.get("code_refs") or path):
