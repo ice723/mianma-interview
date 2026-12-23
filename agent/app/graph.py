@@ -103,8 +103,9 @@ def ask(state: InterviewState) -> InterviewState:
         )
         question["is_followup"] = True
         question["parent_turn"] = parent.get("turn_no")
-        if followup.get("question"):
-            # 模型写出的追问仍沿用已校验过的代码引用
+        if followup.get("question") and not question.get("cite_fallback"):
+            # 模型写出的追问仍沿用已校验过的代码引用。
+            # 如果出题走了规则兜底，得分点是规则题的，换成模型追问会让题目和得分点对不上，评分会偏低。
             question["question"] = followup["question"]
     else:
         if index >= len(topics):

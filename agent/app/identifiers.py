@@ -14,6 +14,13 @@ SKIP = {
     "CSS", "URL", "URI", "DTO", "VO", "ID", "OK", "AI", "LLM", "RAG", "JD",
     "Java", "Python", "Vue", "Spring", "Boot", "MySQL", "Redis", "Docker",
     "GitHub", "Gitee", "Mock", "True", "False", "None", "String", "Override",
+    # 常见框架和标准库里的名字不在项目索引里，但回答里提到它们不代表编造了项目代码
+    "SpringBootApplication", "SpringBootConfiguration", "EnableAutoConfiguration", "ComponentScan",
+    "SpringApplication", "ConfigurableApplicationContext", "ApplicationContext", "EnableCaching",
+    "EnableScheduling", "EnableFeignClients", "EnableEurekaServer", "Configuration", "Component",
+    "RestController", "RequestMapping", "Autowired", "Service", "Repository", "Transactional",
+    "Bean", "Controller", "GetMapping", "PostMapping", "RequestBody", "RequestParam",
+    "Tomcat", "MVC", "MyBatis", "JVM", "HTTPException", "FastAPI",
 }
 
 

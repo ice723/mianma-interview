@@ -137,6 +137,11 @@ def generate_question(topic: Dict[str, Any], files: List[Dict[str, Any]],
                 f"讲解 `{ref.get('symbol')}` 在项目里负责什么。"
             )
             validate_refs(fallback["code_refs"], files, symbols, fallback["question"])
+            if not missing_compare_kept(topic, fallback):
+                # 兜底题已经改成“讲解这段代码”，不再是对比题，得分点也要跟着换成讲解代码的得分点
+                topic = {**topic, "question_kind": "code", "missing_code": False}
+                fallback["must_points"] = [f"说明 {ref.get('symbol')} 的职责", "结合引用行号讲清主要步骤"]
+                fallback["good_points"] = ["提到失败处理或边界情况"]
         elif "其实有相关实现" in str(fallback_error):
             # 对照结果认为代码里没有证据，但索引里能按关键词或语言找到相关符号。
             # 这时不再坚持“没有找到”，改成引用其中一个相关符号来提问，避免整场面试失败。
@@ -173,6 +178,16 @@ def generate_question(topic: Dict[str, Any], files: List[Dict[str, Any]],
     fallback["cite_error"] = str(last_error) if last_error else ""
     fallback["snippet"] = _join_snippets(fallback.get("code_refs") or [], snippets)
     return _stamp_topic(fallback, topic)
+
+
+def missing_compare_kept(topic: Dict[str, Any], fallback: Dict[str, Any]) -> bool:
+    """索引里确实没有该主题实现、兜底题引用的是对比代码时，保留对比题的问法和得分点。"""
+    compare = topic.get("compare_evidence") or []
+    refs = fallback.get("code_refs") or []
+    if not compare or not refs:
+        return False
+    keys = {(c.get("file"), c.get("symbol")) for c in compare}
+    return (refs[0].get("file"), refs[0].get("symbol")) in keys
 
 
 def _stamp_topic(draft: Dict[str, Any], topic: Dict[str, Any]) -> Dict[str, Any]:

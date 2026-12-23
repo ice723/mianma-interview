@@ -48,3 +48,21 @@ def test_followup_reuses_parent_refs_when_topic_has_no_code(monkeypatch):
     assert q["code_refs"], q
     assert q["code_refs"][0]["file"] == parent["code_refs"][0]["file"]
     interview_logic._validate_question(q, {**TOPIC, "question_kind": "code"}, FILES, SYMBOLS)
+
+
+def test_followup_after_code_fallback_uses_code_rubric(monkeypatch):
+    monkeypatch.setattr(interview_logic.settings, "llm_mode", "mock")
+    parent = generate_question(TOPIC, FILES, SYMBOLS, SNIPPETS)
+    assert parent["question_kind"] == "code"
+    parent["turn_no"] = 1
+    q = generate_question(TOPIC, FILES, SYMBOLS, SNIPPETS, followup_of=parent, last_answer="不知道")
+    assert q["question_kind"] == "code"
+    assert "对比" not in "".join(q["must_points"]), q["must_points"]
+    assert "对比代码" not in q["question"]
+
+
+def test_framework_names_are_not_unknown_identifiers():
+    from app.identifiers import check_identifiers
+    answer = "@SpringBootApplication 包含 @EnableAutoConfiguration 和 @ComponentScan，SpringApplication.run 返回 ConfigurableApplicationContext。"
+    assert check_identifiers(answer, [])["unknown"] == []
+    assert "KafkaProducerService" in check_identifiers("这里调用 KafkaProducerService 发送", [])["unknown"]
