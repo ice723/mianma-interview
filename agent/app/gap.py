@@ -37,8 +37,9 @@ def split_jd(jd_text: str) -> List[Dict[str, str]]:
                     result.append({"text": line, "category": str(item.get("category") or "其他")})
             if result:
                 return result[:10]
-        except LlmError:
-            pass
+        except LlmError as exc:
+            # 真实模型模式失败时直接报错，不悄悄改用规则拆条
+            raise LlmError(f"模型拆分 JD 失败：{exc}") from exc
     return _split_jd_rules(text)
 
 
@@ -190,8 +191,9 @@ def _gap_model(req: Dict[str, str], resume: str, files: List[Dict[str, Any]],
                 wrap("INDEX", "\n".join(index_brief)),
             ])},
         ], Usage(), checker=check_gap)
-    except LlmError:
-        return _gap_rules(req, resume, symbols, snippets)
+    except LlmError as exc:
+        # 真实模型模式失败时直接报错，不悄悄改用规则对照
+        raise LlmError(f"模型对照失败：{exc}") from exc
     refs = parsed.get("code_evidence") or []
     if refs:
         try:

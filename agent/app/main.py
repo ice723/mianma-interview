@@ -14,6 +14,7 @@ from app.gap import analyze_gaps, split_jd
 from app.graph import build_graph
 from app.index_build import build_index
 from app.java_api import set_trace_id
+from app.llm import LlmError
 from app.repo_fetch import RepoRejected, download_repo, extract_uploaded_zip
 from app.runtime import resume_interview, snapshot, start_interview
 from app.zipsafe import ZipRejected
@@ -103,8 +104,11 @@ def analyze(payload: AnalyzeRequest, x_internal_token: str | None = Header(defau
     _check(x_internal_token)
     set_trace_id(x_trace_id or "")
     index = build_index(Path(payload.repoRoot))
-    requirements = split_jd(payload.jdText)
-    gaps = analyze_gaps(requirements, payload.resumeText, index["files"], index["symbols"], index["snippets"])
+    try:
+        requirements = split_jd(payload.jdText)
+        gaps = analyze_gaps(requirements, payload.resumeText, index["files"], index["symbols"], index["snippets"])
+    except LlmError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {
         "requirements": requirements,
         "gaps": gaps,

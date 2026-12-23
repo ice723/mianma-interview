@@ -204,8 +204,9 @@ def _draft_question(topic: Dict[str, Any], snippets: Dict[str, str],
             "good_points": parsed.get("good_points") or [],
             "red_flags": parsed.get("red_flags") or [],
         }
-    except LlmError:
-        return _rule_question(topic, snippets, followup_of)
+    except LlmError as exc:
+        # 真实模型模式出题失败时直接报错，不悄悄改用规则题目
+        raise LlmError(f"模型出题失败：{exc}") from exc
 
 
 def _rule_question(topic: Dict[str, Any], snippets: Dict[str, str],
