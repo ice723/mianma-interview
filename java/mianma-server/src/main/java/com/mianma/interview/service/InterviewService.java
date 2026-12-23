@@ -210,6 +210,12 @@ public class InterviewService {
         @SuppressWarnings("unchecked")
         Map<String, Object> rubric = (Map<String, Object>) payload.getOrDefault("rubric", Map.of());
         int turnNo = Integer.parseInt(String.valueOf(payload.get("turnNo")));
+        // 回答提交后状态是 SCORING。恢复执行时 wait_answer 会从头重跑，再次通知“第 N 轮等待回答”，
+        // 这一轮的回答已经保存，不能把场次改回等待回答，否则之后评分或出题失败时页面看不出失败。
+        if ("SCORING".equals(session.getStatus()) && session.getCurrentTurn() != null
+                && turnNo == session.getCurrentTurn()) {
+            return;
+        }
         InterviewQuestion existed = questionMapper.selectOne(new LambdaQueryWrapper<InterviewQuestion>()
                 .eq(InterviewQuestion::getSessionId, sessionId)
                 .eq(InterviewQuestion::getTurnNo, turnNo));
