@@ -85,12 +85,47 @@ public class InterviewService {
         payload.put("resumeText", resume.getContentText());
         payload.put("gaps", gaps.stream().map(this::gapMap).toList());
         payload.put("weakPoints", weaks.stream().map(this::weakMap).toList());
-        agentClient.startInterview(payload);
+        try {
+            agentClient.startInterview(payload);
+        } catch (RuntimeException ex) {
+            // Python 没接住开始请求时，不能让场次一直停在“正在开始”
+            session.setStatus("FAILED");
+            session.setErrorMessage("智能体服务没有接受开始面试的请求，请稍后重新开始一场面试");
+            session.setUpdatedAt(LocalDateTime.now());
+            sessionMapper.updateById(session);
+            throw ex;
+        }
         return session;
+    }
+
+    /**
+     * Python 在后台出题或评分时失败（例如真实模型调用失败），只会把自己的状态记成 FAILED。
+     * 页面查询时顺带核对一次，把仍停在开始或评分中的场次标成失败并写明原因。
+     */
+    private void syncAgentFailure(InterviewSession session) {
+        String status = session.getStatus();
+        if (!"STARTING".equals(status) && !"SCORING".equals(status)) {
+            return;
+        }
+        Map<String, Object> snap;
+        try {
+            snap = agentClient.getInterview(session.getThreadId());
+        } catch (RuntimeException ex) {
+            return;
+        }
+        Object metaObj = snap == null ? null : snap.get("meta");
+        if (!(metaObj instanceof Map<?, ?> meta) || !"FAILED".equals(String.valueOf(meta.get("status")))) {
+            return;
+        }
+        session.setStatus("FAILED");
+        session.setErrorMessage("智能体服务处理本场面试时失败（可能是模型调用失败），请重新开始一场面试");
+        session.setUpdatedAt(LocalDateTime.now());
+        sessionMapper.updateById(session);
     }
 
     public Map<String, Object> view(Long userId, Long sessionId) {
         InterviewSession session = accessService.requireSession(userId, sessionId);
+        syncAgentFailure(session);
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("session", session);
         InterviewQuestion question = null;
