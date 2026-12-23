@@ -82,7 +82,8 @@ def build_followup(parent: Dict[str, Any], targets: List[str], followup_no: int)
     refs = parent.get("code_refs") or []
     where = f"结合 {ref_label(refs[0])}，" if refs and refs[0].get("file") else ""
     lead = "再追问一次：" if followup_no >= 2 else "请补充说明："
-    points = "；".join(targets)
+    # 得分点本身可能以句号结尾，拼接后再加句号会出现“。。”
+    points = "；".join(str(t).strip().rstrip("。.；; ") for t in targets)
     text = lead + where + points + "。"
     if len(text) > MAX_QUESTION_CHARS and where:
         text = lead + points + "。"

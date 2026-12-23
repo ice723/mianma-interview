@@ -173,6 +173,10 @@ def enforce_answer_evidence(question: Dict[str, Any], answer: str, raw: Dict[str
     )
     kept: List[str] = []
     for point in covered:
+        if missing_named_detail(point, answer):
+            if point not in missed:
+                missed.append(point)
+            continue
         if generic and kept:
             if point not in missed:
                 missed.append(point)
@@ -181,9 +185,36 @@ def enforce_answer_evidence(question: Dict[str, Any], answer: str, raw: Dict[str
             kept.append(point)
         elif point not in missed:
             missed.append(point)
+    # 得分点只要求说出两者适用场景的不同时，回答分别说出两者适合的场景就算覆盖，不要求复述引用代码的配置
+    for point in list(missed):
+        if scenario_point_covered(point, answer) and point not in kept:
+            kept.append(point)
+            missed.remove(point)
     checked["covered_points"] = kept
     checked["missed_points"] = missed
     return checked
+
+
+# 得分点里写明的具体点，回答里要有对应说法才算覆盖
+NAMED_DETAILS = {
+    "限流": ("限流", "429", "频繁", "rate", "limit"),
+    "死信": ("死信", "dead"),
+}
+
+
+def missing_named_detail(point: str, answer: str) -> bool:
+    text = (answer or "").lower()
+    for name, synonyms in NAMED_DETAILS.items():
+        if name in (point or "") and not any(s in text for s in synonyms):
+            return True
+    return False
+
+
+def scenario_point_covered(point: str, answer: str) -> bool:
+    text = answer or ""
+    if "场景" not in (point or "") or "场景" not in text:
+        return False
+    return _has_any(text, ["适合", "适用于", "用于", "用来"])
 
 
 def _has_any(text: str, cues: List[str]) -> bool:
