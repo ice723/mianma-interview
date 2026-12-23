@@ -340,7 +340,7 @@ def evaluate_answer(question: Dict[str, Any], answer: str, symbols: List[Dict[st
         "good_points": question.get("good_points") or [],
     }
     raw = _raw_evaluation(question, answer, snippets)
-    raw = enforce_answer_evidence(question, answer, raw)
+    raw = enforce_answer_evidence(question, answer, raw, snippets)
     try:
         scored = score_answer(rubric, raw, ident["unknown"])
     except IncompleteEvaluation as exc:
