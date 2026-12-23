@@ -51,7 +51,13 @@ def score_answer(rubric: Dict[str, Any], evaluation: Dict[str, Any],
     penalty = 2.0 * len(claims) + 1.0 * len(unknown_identifiers)
     raw = must_score + good_score - penalty
     score = max(0.0, min(10.0, round(raw, 1)))
-    return {
+    fabricated = [name for name in unknown_identifiers if looks_like_project_class(name)]
+    capped = False
+    if fabricated and score >= WEAK_CEILING:
+        # 回答里出现索引和源码里都查不到的类名，说明可能在编造项目代码，最高只能是“薄弱”
+        score = WEAK_CEILING - 0.1
+        capped = True
+    result = {
         "status": "SCORED",
         "score": score,
         "grade": grade_of(score),
@@ -62,6 +68,10 @@ def score_answer(rubric: Dict[str, Any], evaluation: Dict[str, Any],
         "incorrect_claims": claims,
         "unknown_identifiers": unknown_identifiers,
     }
+    if capped:
+        result["fabricated_identifiers"] = fabricated
+        result["cap_reason"] = "回答提到了仓库里查不到的类名：" + "、".join(fabricated[:5]) + "，最高只能评为薄弱"
+    return result
 
 
 def incomplete_result(reason: str) -> Dict[str, Any]:
@@ -75,6 +85,17 @@ def incomplete_result(reason: str) -> Dict[str, Any]:
         "incorrect_claims": [],
         "unknown_identifiers": [],
     }
+
+
+WEAK_CEILING = 6.0
+
+
+def looks_like_project_class(name: str) -> bool:
+    """驼峰式、首字母大写、长度至少 6 的名字，像是项目里的类名。全大写的缩写不算。"""
+    import re
+    if len(name) < 6 or not name[0].isupper() or name.isupper():
+        return False
+    return bool(re.search(r"[a-z]", name)) and bool(re.search(r"[A-Z].*[A-Z]", name))
 
 
 def grade_of(score: float) -> str:

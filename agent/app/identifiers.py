@@ -21,6 +21,16 @@ SKIP = {
     "RestController", "RequestMapping", "Autowired", "Service", "Repository", "Transactional",
     "Bean", "Controller", "GetMapping", "PostMapping", "RequestBody", "RequestParam",
     "Tomcat", "MVC", "MyBatis", "JVM", "HTTPException", "FastAPI",
+    # 常见框架、标准库和协议里的名字
+    "SseEmitter", "ResponseEntity", "ResponseBodyEmitter", "MediaType", "StreamingResponse",
+    "JdbcTemplate", "RabbitTemplate", "StringRedisTemplate", "RedisTemplate", "KafkaTemplate",
+    "RabbitListener", "KafkaListener", "RestTemplate", "WebClient", "ObjectMapper", "HashMap",
+    "ArrayList", "Optional", "CompletableFuture", "RuntimeException", "IllegalArgumentException",
+    "IOException", "Exception", "Override", "Slf4j", "Logger", "PostMapping", "DeleteMapping",
+    "PutMapping", "PathVariable", "RequestHeader", "CrossOrigin", "EnableCaching", "Cacheable",
+    "CacheEvict", "BaseModel", "BackgroundTasks", "APIRouter", "Depends", "JSONResponse",
+    "StateGraph", "LangGraph", "LangChain", "ChatOpenAI", "MilvusClient", "Pydantic",
+    "EXPLAIN", "InnoDB", "SELECT", "WHERE", "LIMIT", "UUID", "UTF", "CPU", "GPU",
 }
 
 
