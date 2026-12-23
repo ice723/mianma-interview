@@ -18,7 +18,7 @@ from langgraph.types import interrupt
 from app.config import settings
 from app.events import append_event
 from app.index_build import build_index
-from app.interview_logic import decide_followup, evaluate_answer, generate_question, pick_topics
+from app.interview_logic import class_key, normalize_rubric, rubric_for, decide_followup, evaluate_answer, generate_question, pick_topics
 from app.java_api import emit_trace, notify_complete, notify_waiting
 from app.score import TOTAL_RULE, session_total
 
@@ -54,6 +54,38 @@ class InterviewState(TypedDict, total=False):
     halt_reason: str
 
 
+MAX_MAIN_PER_CLASS = 2
+
+
+def _norm(text: Any) -> str:
+    # 去掉题目前面的【JD 要求…】背景，只比较题目本身，背景不同但题目一样也算重复
+    value = str(text or "")
+    if value.startswith("【") and "】" in value:
+        value = value.split("】", 1)[1]
+    return "".join(value.split())
+
+
+def _similar_to_previous_followup(text: Any, previous: List[Dict[str, Any]]) -> bool:
+    """和本场最近一次追问的文字相似度达到 0.7，就认为是同一个追问换了说法。"""
+    import difflib
+    last = [q for q in previous if q.get("is_followup")]
+    if not last:
+        return False
+    ratio = difflib.SequenceMatcher(None, _norm(text), _norm(last[-1].get("question"))).ratio()
+    return ratio >= 0.7
+
+
+def _second_angle(question: Dict[str, Any]) -> str:
+    refs = question.get("code_refs") or []
+    if refs and refs[0].get("file"):
+        ref = refs[0]
+        label = ref.get("symbol") or "这段代码"
+        return (f"换个角度：如果 `{label}`（{ref.get('file')} 第 {ref.get('start')}-{ref.get('end')} 行）"
+                f"收到异常输入或依赖的服务失败，会发生什么？你会怎么处理？")
+    origin = question.get("origin_topic") or question.get("topic") or "这项要求"
+    return f"换个角度：如果让你在项目里补上「{origin}」，你会怎么设计？先做哪一步？"
+
+
 def _trace(state: InterviewState, node: str, title: str, detail: Any) -> None:
     append_event(state["thread_id"], "progress", {"node": node, "title": title, "detail": detail})
     emit_trace(state["thread_id"], state.get("session_id"), node, title, detail)
@@ -84,7 +116,8 @@ def prepare(state: InterviewState) -> InterviewState:
 
 
 def plan(state: InterviewState) -> InterviewState:
-    topics = pick_topics(state.get("gaps") or [], state.get("weak_points") or [], state.get("symbols") or [])
+    topics = pick_topics(state.get("gaps") or [], state.get("weak_points") or [], state.get("symbols") or [],
+                         snippets=state.get("snippets") or {})
     _trace(state, "plan", f"选出 {len(topics)} 个面试主题", {"topics": [t.get("topic") for t in topics]})
     return {"topics": topics, "topic_index": 0}
 
@@ -93,30 +126,69 @@ def ask(state: InterviewState) -> InterviewState:
     topics = state.get("topics") or []
     index = int(state.get("topic_index") or 0)
     followup = state.get("pending_followup") or {}
+    previous = list(state.get("questions") or [])
     if followup.get("need_followup"):
         topic = topics[index] if index < len(topics) else {"topic": "追问", "code_ref": (state.get("current_question") or {}).get("code_refs", [{}])[0]}
         parent = state.get("current_question") or {}
         question = generate_question(
             topic, state.get("files") or [], state.get("symbols") or [], state.get("snippets") or {},
-            followup_of=parent, last_answer=state.get("last_answer") or "",
+            followup_of={**parent, "_followup_reason": followup.get("reason") or ""},
+            last_answer=state.get("last_answer") or "",
             force_bad_first=bool(state.get("force_bad_cite")),
         )
         question["is_followup"] = True
         question["parent_turn"] = parent.get("turn_no")
-        if followup.get("question") and not question.get("cite_fallback"):
+        if followup.get("question") and not question.get("cite_fallback") and not question.get("text_replaced"):
             # 模型写出的追问仍沿用已校验过的代码引用。
             # 如果出题走了规则兜底，得分点是规则题的，换成模型追问会让题目和得分点对不上，评分会偏低。
             question["question"] = followup["question"]
+        asked = {_norm(q.get("question")) for q in previous}
+        if _norm(question.get("question")) in asked:
+            # 追问和本场已经问过的题一字不差时，换成另一个角度，避免重复追问
+            alt = _second_angle(question)
+            if _norm(alt) not in asked:
+                question["question"] = alt
+        elif _similar_to_previous_followup(question.get("question"), previous):
+            # 第二次追问和上一次追问意思几乎一样时，换成另一个角度（问失败和异常处理）
+            alt = _second_angle(question)
+            if _norm(alt) not in asked:
+                question["question"] = alt
     else:
-        if index >= len(topics):
-            return {"halt_reason": "没有更多主题"}
-        topic = topics[index]
-        question = generate_question(
-            topic, state.get("files") or [], state.get("symbols") or [], state.get("snippets") or {},
-            force_bad_first=bool(state.get("force_bad_cite")) and index == 0 and not state.get("questions"),
-        )
-        question["is_followup"] = False
+        asked = {_norm(q.get("question")) for q in previous}
+        class_count: Dict[str, int] = {}
+        for q in previous:
+            if q.get("is_followup"):
+                continue
+            key = class_key((q.get("code_refs") or [{}])[0] if q.get("code_refs") else {})
+            if key:
+                class_count[key] = class_count.get(key, 0) + 1
+        question = None
+        skipped = []
+        while index < len(topics):
+            topic = topics[index]
+            draft = generate_question(
+                topic, state.get("files") or [], state.get("symbols") or [], state.get("snippets") or {},
+                force_bad_first=bool(state.get("force_bad_cite")) and index == 0 and not state.get("questions"),
+            )
+            draft["is_followup"] = False
+            key = class_key((draft.get("code_refs") or [{}])[0] if draft.get("code_refs") else {})
+            repeat = _norm(draft.get("question")) in asked
+            over_cap = bool(key) and class_count.get(key, 0) >= MAX_MAIN_PER_CLASS
+            if not repeat and not over_cap:
+                question = draft
+                break
+            skipped.append(topic.get("topic"))
+            index += 1
+        if question is None:
+            # 剩下的主题都会重复已问过的题或超过同一个类的上限，正常结束，不再凑题
+            return {"halt_reason": "没有新的主题可问", "topic_index": index, "skipped_topics": skipped}
+    question["topic_index"] = index
+    if question.get("rubric_by_rule") or not settings.use_mock:
+        # 追问标记在这里才确定，按最终题目重新给出对应的得分点
+        question.update(rubric_for(question))
+        normalize_rubric(question)
     question["turn_no"] = int(state.get("turn_no") or 1)
+    extra_state = {"topic_index": index} if not question.get("is_followup") else {}
     questions = list(state.get("questions") or [])
     # 恢复时节点会重跑：同一轮次只保留一份
     questions = [q for q in questions if q.get("turn_no") != question["turn_no"]]
@@ -126,7 +198,7 @@ def ask(state: InterviewState) -> InterviewState:
         "refs": question.get("code_refs"),
         "citeAttempts": question.get("cite_attempts"),
     })
-    return {"current_question": question, "questions": questions, "pending_followup": {}}
+    return {"current_question": question, "questions": questions, "pending_followup": {}, **extra_state}
 
 
 def wait_answer(state: InterviewState) -> InterviewState:
@@ -208,6 +280,13 @@ def grade(state: InterviewState) -> InterviewState:
         "followup": decision.get("need_followup"),
     })
     return update
+
+
+def route_after_ask(state: InterviewState) -> str:
+    # 出题时发现剩下的主题都会重复，直接生成报告，不再等回答
+    if state.get("halt_reason") and not (state.get("current_question") or {}).get("turn_no") == state.get("turn_no"):
+        return "report"
+    return "wait_answer"
 
 
 def route_after_grade(state: InterviewState) -> str:
@@ -316,7 +395,7 @@ def build_graph():
     graph.add_edge(START, "prepare")
     graph.add_edge("prepare", "plan")
     graph.add_edge("plan", "ask")
-    graph.add_edge("ask", "wait_answer")
+    graph.add_conditional_edges("ask", route_after_ask, {"wait_answer": "wait_answer", "report": "report"})
     graph.add_edge("wait_answer", "grade")
     graph.add_conditional_edges("grade", route_after_grade, {"ask": "ask", "report": "report"})
     graph.add_edge("report", END)

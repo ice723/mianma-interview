@@ -103,7 +103,7 @@ def validate_refs(refs: List[Dict[str, Any]], files: List[Dict[str, Any]],
         "JSON", "HTTP", "HTTPS", "SSE", "JWT", "API", "SQL", "PDF", "JD", "RAG", "LLM",
         "Vue", "Java", "Python", "Spring", "Boot", "MySQL", "Redis", "Docker", "Feign",
         "GitHub", "Gitee", "Mock", "Token", "Bearer",
-        "Kafka", "Rabbit", "RabbitMQ", "Redis", "MQ",
+        "Kafka", "Rabbit", "RabbitMQ", "Redis", "MQ", "REST", "Rest", "MyBatis", "MongoDB", "Milvus", "FastAPI", "LangGraph", "LangChain", "Elasticsearch",
     }
     file_stems = {path_stem(item["file_path"]) for item in files}
     unknown = [name for name in mentioned if name not in names and name not in skip and name not in file_stems]

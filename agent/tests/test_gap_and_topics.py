@@ -71,7 +71,9 @@ def test_next_session_asks_weak_points_first():
     )
     assert topics[0]["topic"].startswith("复习：")
     assert topics[0]["weak_point"] == "说明 SSEEvent 的职责"
-    assert topics[0]["topic"] != topics[1]["topic"]
+    # 第二轮改为：没有新主题时不再用无关代码补题，所以这里只有一个复习主题
+    assert all(t["origin_topic"] == "了解 SSE 或流式输出" for t in topics)
+    assert len({t["topic"] for t in topics}) == len(topics)
 
 
 def test_resume_only_question_says_code_was_not_found():
