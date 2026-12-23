@@ -90,6 +90,20 @@ LLM_API_KEY=你的密钥
 LLM_MODEL=模型名
 ```
 
+使用 DeepSeek 时（地址不带 `/v1` 也可以，程序会在后面拼 `/chat/completions`）：
+
+```
+LLM_MODE=openai
+LLM_API_BASE=https://api.deepseek.com
+LLM_API_KEY=
+LLM_MODEL=deepseek-flash
+LLM_ENABLE_THINKING=0
+LLM_MAX_TOKENS=2048
+LLM_TIMEOUT_SECONDS=90
+```
+
+DeepSeek 默认开启思考模式。地址是 `api.deepseek.com` 时，程序按官方文档发送 `thinking: {"type": "disabled"}` 关闭思考；其他兼容接口在关闭思考时仍发送硅基流动的 `enable_thinking: false`。`LLM_MAX_TOKENS` 默认 2048，输出被截断时按失败处理。Key 无效、余额不足或无权限（401/402/403）时不重试。
+
 `LLM_MODE=auto` 且 Key 为空时，自动进入 mock 模式。mock 能走通全流程，但界面和报告会标明这是 mock 结果。没有真实模型时，不要把 mock 分数写成效果数据。
 
 ## 测试
