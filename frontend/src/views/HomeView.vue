@@ -29,6 +29,8 @@
 import { onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import http from "../api/http";
+import { useAuthStore } from "../stores/auth";
+const auth = useAuthStore();
 import { modeLabel, statusLabel } from "../labels";
 
 const router = useRouter();
@@ -76,6 +78,7 @@ async function create() {
   }
 }
 
+auth.pageMode = "";
 onMounted(load);
 </script>
 

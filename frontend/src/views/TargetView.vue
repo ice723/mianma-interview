@@ -41,9 +41,11 @@
 import { onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import http from "../api/http";
+import { useAuthStore } from "../stores/auth";
 import { evidenceLine, modeLabel, parseEvidence, statusLabel } from "../labels";
 
 const route = useRoute();
+const auth = useAuthStore();
 const router = useRouter();
 const detail = ref<any>(null);
 const sessions = ref<any[]>([]);
@@ -52,6 +54,7 @@ let timer: number | undefined;
 async function load() {
   const { data } = await http.get(`/targets/${route.params.id}`);
   detail.value = data.data;
+  auth.pageMode = detail.value?.target?.modelMode || "";
   const s = await http.get(`/targets/${route.params.id}/sessions`);
   sessions.value = s.data.data || [];
 }
@@ -75,6 +78,9 @@ onMounted(async () => {
   timer = window.setInterval(load, 2000);
 });
 onUnmounted(() => { if (timer) window.clearInterval(timer); });
+onUnmounted(() => {
+  auth.pageMode = "";
+});
 </script>
 
 <style scoped>

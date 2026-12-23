@@ -2,6 +2,7 @@
   <div class="page" v-if="view">
     <div class="card">
       <h2>复盘报告</h2>
+      <p class="muted">模式：{{ modeLabel(view.session.modelMode) }}</p>
       <p v-if="view.session.modelMode === 'mock'" class="mock-inline">本报告是模拟规则结果，不能当成真实模型评分。</p>
       <p>总分：{{ view.session.totalScore ?? "无法评分" }} · 等级：{{ view.session.grade }}</p>
       <p class="muted">{{ totalRule }}</p>
@@ -46,12 +47,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { modeLabel } from "../labels";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import http from "../api/http";
+import { useAuthStore } from "../stores/auth";
 import { asList } from "../labels";
 
 const route = useRoute();
+const auth = useAuthStore();
 const view = ref<any>(null);
 const fallbackRule = "总分是各轮得分的加权平均：普通题权重 1，追问权重 0.5。某一轮无法评分时，该轮不计入；如果没有任何可计分的轮次，总分显示为无法评分。";
 const totalRule = computed(() => view.value?.report?.totalRule || fallbackRule);
@@ -82,6 +86,10 @@ function claimText(claim: any) {
 onMounted(async () => {
   const { data } = await http.get(`/interviews/${route.params.id}`);
   view.value = data.data;
+  auth.pageMode = view.value?.session?.modelMode || "";
+});
+onUnmounted(() => {
+  auth.pageMode = "";
 });
 </script>
 

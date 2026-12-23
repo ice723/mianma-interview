@@ -25,12 +25,12 @@
 import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { useAuthStore } from "../stores/auth";
+const auth = useAuthStore();
 
 const username = ref("student");
 const password = ref("Student@123");
 const loading = ref(false);
 const error = ref("");
-const auth = useAuthStore();
 const router = useRouter();
 
 async function onSubmit() {
@@ -46,6 +46,7 @@ async function onSubmit() {
     loading.value = false;
   }
 }
+auth.pageMode = "";
 </script>
 
 <style scoped>

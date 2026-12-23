@@ -32,9 +32,11 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import http from "../api/http";
+import { useAuthStore } from "../stores/auth";
 import { evidenceLine, modeLabel, statusLabel } from "../labels";
 
 const route = useRoute();
+const auth = useAuthStore();
 const router = useRouter();
 const view = ref<any>(null);
 const answer = ref("");
@@ -53,6 +55,7 @@ const refs = computed(() => {
 async function load() {
   const { data } = await http.get(`/interviews/${route.params.id}`);
   view.value = data.data;
+  auth.pageMode = view.value?.session?.modelMode || "";
   if (view.value.session.status === "FINISHED") {
     router.replace("/interviews/" + route.params.id + "/report");
   }
@@ -80,6 +83,9 @@ onMounted(async () => {
   timer = window.setInterval(load, 1500);
 });
 onUnmounted(() => { if (timer) window.clearInterval(timer); });
+onUnmounted(() => {
+  auth.pageMode = "";
+});
 </script>
 
 <style scoped>

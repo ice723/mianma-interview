@@ -15,7 +15,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import http from "../api/http";
+import { useAuthStore } from "../stores/auth";
+const auth = useAuthStore();
 const list = ref<any[]>([]);
+auth.pageMode = "";
 onMounted(async () => {
   const { data } = await http.get("/weak-points");
   list.value = data.data || [];

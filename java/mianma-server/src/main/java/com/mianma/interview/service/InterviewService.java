@@ -73,10 +73,13 @@ public class InterviewService {
         sessionMapper.insert(session);
 
         List<GapItem> gaps = gapMapper.selectList(new LambdaQueryWrapper<GapItem>().eq(GapItem::getJobTargetId, targetId));
+        // 同一个仓库重复上传会得到新的 repo_id，薄弱点按仓库内容指纹合并查找
         List<WeakPoint> weaks = weakPointMapper.selectList(new LambdaQueryWrapper<WeakPoint>()
                 .eq(WeakPoint::getUserId, user.getId())
-                .eq(WeakPoint::getRepoId, repo.getId())
-                .eq(WeakPoint::getStatus, "待复习"));
+                .in(WeakPoint::getRepoId, sameRepoIds(user.getId(), repo))
+                .eq(WeakPoint::getStatus, "待复习")
+                .orderByDesc(WeakPoint::getLastSeenAt));
+        weaks = dedupeWeakPoints(weaks);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("threadId", session.getThreadId());
         payload.put("sessionId", session.getId());
@@ -298,9 +301,55 @@ public class InterviewService {
     }
 
     public List<WeakPoint> weakPoints(Long userId) {
-        return weakPointMapper.selectList(new LambdaQueryWrapper<WeakPoint>()
+        List<WeakPoint> rows = weakPointMapper.selectList(new LambdaQueryWrapper<WeakPoint>()
                 .eq(WeakPoint::getUserId, userId)
                 .orderByDesc(WeakPoint::getLastSeenAt));
+        return dedupeWeakPoints(rows);
+    }
+
+    /** 当前用户上传过的、内容指纹相同的仓库 id（包括自己）。 */
+    List<Long> sameRepoIds(Long userId, RepoSource repo) {
+        List<Long> ids = new ArrayList<>();
+        ids.add(repo.getId());
+        String fingerprint = RepoFingerprint.of(repo.getLocalRoot());
+        if (fingerprint.isEmpty()) {
+            return ids;
+        }
+        List<RepoSource> repos = repoMapper.selectList(new LambdaQueryWrapper<RepoSource>().eq(RepoSource::getUserId, userId));
+        for (RepoSource other : repos) {
+            if (!other.getId().equals(repo.getId()) && fingerprint.equals(RepoFingerprint.of(other.getLocalRoot()))) {
+                ids.add(other.getId());
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * 同一个仓库（按内容指纹）下，主题和得分点文字相同的薄弱点只保留一条。
+     * 合并后的漏掉次数相加；只要有一条还是“待复习”，合并结果就是“待复习”。
+     */
+    List<WeakPoint> dedupeWeakPoints(List<WeakPoint> rows) {
+        Map<Long, String> fingerprints = new HashMap<>();
+        Map<String, WeakPoint> merged = new LinkedHashMap<>();
+        for (WeakPoint row : rows) {
+            String fp = fingerprints.computeIfAbsent(row.getRepoId(), id -> {
+                RepoSource repo = repoMapper.selectById(id);
+                String value = repo == null ? "" : RepoFingerprint.of(repo.getLocalRoot());
+                return value.isEmpty() ? "repo:" + id : value;
+            });
+            String key = fp + "\u0000" + String.valueOf(row.getTopic()) + "\u0000" + row.getPointText();
+            WeakPoint kept = merged.get(key);
+            if (kept == null) {
+                merged.put(key, row);
+                continue;
+            }
+            kept.setMissCount((kept.getMissCount() == null ? 0 : kept.getMissCount())
+                    + (row.getMissCount() == null ? 0 : row.getMissCount()));
+            if ("待复习".equals(row.getStatus())) {
+                kept.setStatus("待复习");
+            }
+        }
+        return new ArrayList<>(merged.values());
     }
 
     public List<Map<String, Object>> sessions(Long userId, Long targetId) {
@@ -365,10 +414,13 @@ public class InterviewService {
         List<Map<String, Object>> weaks = (List<Map<String, Object>>) report.getOrDefault("weakPoints", List.of());
         for (Map<String, Object> item : weaks) {
             String point = String.valueOf(item.get("point_text"));
+            RepoSource sessionRepo = repoMapper.selectById(session.getRepoId());
+            List<Long> repoIds = sessionRepo == null ? List.of(session.getRepoId()) : sameRepoIds(session.getUserId(), sessionRepo);
             WeakPoint existed = weakPointMapper.selectOne(new LambdaQueryWrapper<WeakPoint>()
                     .eq(WeakPoint::getUserId, session.getUserId())
-                    .eq(WeakPoint::getRepoId, session.getRepoId())
+                    .in(WeakPoint::getRepoId, repoIds)
                     .eq(WeakPoint::getPointText, point)
+                    .orderByDesc(WeakPoint::getLastSeenAt)
                     .last("LIMIT 1"));
             if (existed == null) {
                 WeakPoint row = new WeakPoint();
@@ -403,9 +455,11 @@ public class InterviewService {
                 }
             }
         }
+        RepoSource currentRepo = repoMapper.selectById(session.getRepoId());
+        List<Long> sameIds = currentRepo == null ? List.of(session.getRepoId()) : sameRepoIds(session.getUserId(), currentRepo);
         List<WeakPoint> old = weakPointMapper.selectList(new LambdaQueryWrapper<WeakPoint>()
                 .eq(WeakPoint::getUserId, session.getUserId())
-                .eq(WeakPoint::getRepoId, session.getRepoId())
+                .in(WeakPoint::getRepoId, sameIds)
                 .eq(WeakPoint::getStatus, "待复习"));
         for (WeakPoint item : old) {
             if (covered.contains(item.getPointText())) {
@@ -461,6 +515,7 @@ public class InterviewService {
             map.put("compare_evidence", List.of());
         }
         map.put("note", gap.getNote());
+        map.put("resume_evidence", gap.getResumeEvidence());
         return map;
     }
 

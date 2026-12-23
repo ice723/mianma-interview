@@ -13,6 +13,8 @@ export const useAuthStore = defineStore("auth", {
     token: localStorage.getItem("mianma_token") || "",
     user: JSON.parse(localStorage.getItem("mianma_user") || "null") as UserInfo | null,
     modelMode: localStorage.getItem("mianma_mode") || "",
+    // 当前页面展示的对象（某一场面试或某个目标岗位）自己的模式；为空时顶部显示服务器当前模式
+    pageMode: "",
   }),
   actions: {
     async login(username: string, password: string) {
