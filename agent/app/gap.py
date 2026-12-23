@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from app.cite import CiteError, validate_refs
+from app.evidence import describe_evidence, find_evidence, public_ref
 from app.config import settings
 from app.llm import LlmError, Usage, chat_json
 from app.schema import check_gap, check_jd
@@ -69,14 +70,15 @@ def _split_jd_rules(text: str) -> List[Dict[str, str]]:
 
 def analyze_gaps(requirements: List[Dict[str, str]], resume_text: str,
                  files: List[Dict[str, Any]], symbols: List[Dict[str, Any]],
-                 snippets: Dict[str, str]) -> List[Dict[str, Any]]:
+                 snippets: Dict[str, str], aux_texts: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
     resume = redact(resume_text or "")
     results = []
     for req in requirements:
+        found = find_evidence(req["text"], files, symbols, snippets, aux_texts)
         if settings.use_mock:
-            results.append(_gap_rules(req, resume, symbols, snippets))
+            results.append(_gap_rules(req, resume, symbols, snippets, found))
         else:
-            results.append(_gap_model(req, resume, files, symbols, snippets))
+            results.append(_gap_model(req, resume, files, symbols, snippets, found))
     return results
 
 
@@ -138,28 +140,62 @@ def _rank_related(requirement: str, symbols: List[Dict[str, Any]]) -> List[Dict[
     return [item[2] for item in scored]
 
 
-def _gap_rules(req: Dict[str, str], resume: str, symbols: List[Dict[str, Any]],
-               snippets: Dict[str, str]) -> Dict[str, Any]:
-    req_text = req["text"]
+def _resume_rule(req_text: str, resume: str, techs: List[str]) -> bool:
     keys = requirement_keys(req_text)
-    resume_hit = any(k in resume.lower() for k in keys) if keys else False
-    ranked = _rank_related(req_text, symbols)
-    evidence_symbols = select_evidence(ranked)
-    compare = []
-    if not evidence_symbols:
-        compare = select_evidence(_rank_compare(req_text, symbols))
-    code_hit = bool(evidence_symbols)
+    lower = resume.lower()
+    if any(k in lower for k in keys):
+        return True
+    from app.evidence import matched_techs
+    for tech in matched_techs(resume):
+        if tech["name"] in techs:
+            return True
+    return False
+
+
+def _combine(resume_hit: bool, found: Dict[str, Any]) -> Dict[str, Any]:
+    """按程序证据和简历是否体现得出结论。"""
+    level = found["level"]
+    code_hit = level == "used"
     status = _status(resume_hit, code_hit)
+    if code_hit:
+        evidence = [public_ref(e) for e in found["used"][:3]]
+    else:
+        evidence = []
+    if level == "used":
+        note = _note(status, False)
+        kinds = {e.get("level") for e in found["used"]}
+        if kinds == {"config"}:
+            note += " 代码证据来自配置文件中的连接配置，没有找到直接调用的业务代码。"
+    elif level == "declared_only":
+        where = "简历写了，但" if resume_hit else ""
+        note = f"{where}依赖文件里声明了相关依赖，但源码和配置里没有找到实际使用，不能算已实现。"
+    else:
+        note = _note(status, False)
+    return {"code_hit": code_hit, "status": status, "code_evidence": evidence, "note": note,
+            "code_level": level}
+
+
+def _gap_rules(req: Dict[str, str], resume: str, symbols: List[Dict[str, Any]],
+               snippets: Dict[str, str], found: Dict[str, Any]) -> Dict[str, Any]:
+    req_text = req["text"]
+    resume_hit = _resume_rule(req_text, resume, found["techs"])
+    merged = _combine(resume_hit, found)
+    compare = [] if merged["code_hit"] else select_evidence(_rank_compare(req_text, symbols))
+    note = merged["note"]
+    if compare and "对比" not in note:
+        note += " 索引里有可对比的相近实现，面试时可以对照着问。"
     return {
         "requirement": req_text,
         "category": req.get("category") or "技能",
         "resume_hit": resume_hit,
         "resume_evidence": "简历中出现了相关表述" if resume_hit else "简历中没有找到对应表述",
-        "code_hit": code_hit,
-        "code_evidence": evidence_symbols,
+        "code_hit": merged["code_hit"],
+        "code_level": merged["code_level"],
+        "code_evidence": merged["code_evidence"],
+        "declared_evidence": [public_ref(e) for e in found["declared"][:3]],
         "compare_evidence": compare,
-        "status": status,
-        "note": _note(status, bool(compare)),
+        "status": merged["status"],
+        "note": note,
     }
 
 
@@ -176,11 +212,9 @@ def _rank_compare(requirement: str, symbols: List[Dict[str, Any]]) -> List[Dict[
 
 
 def _gap_model(req: Dict[str, str], resume: str, files: List[Dict[str, Any]],
-               symbols: List[Dict[str, Any]], snippets: Dict[str, str]) -> Dict[str, Any]:
-    index_brief = [
-        f"{s['file_path']}:{s['start_line']}-{s['end_line']} {s['symbol_kind']} {s.get('owner') or ''} {s['symbol_name']}"
-        for s in symbols if s.get("symbol_kind") != "文件"
-    ][:80]
+               symbols: List[Dict[str, Any]], snippets: Dict[str, str],
+               found: Dict[str, Any]) -> Dict[str, Any]:
+    # 模型只看程序找到的候选证据，不再把截断的符号清单交给模型自己找
     try:
         parsed = chat_json([
             {"role": "system", "content": GAP_SYSTEM},
@@ -188,37 +222,37 @@ def _gap_model(req: Dict[str, str], resume: str, files: List[Dict[str, Any]],
                 DATA_RULE,
                 wrap("REQUIREMENT", req["text"]),
                 wrap("RESUME", resume[:4000]),
-                wrap("INDEX", "\n".join(index_brief)),
+                wrap("CODE_EVIDENCE", describe_evidence(found)),
             ])},
         ], Usage(), checker=check_gap)
     except LlmError as exc:
         # 真实模型模式失败时直接报错，不悄悄改用规则对照
         raise LlmError(f"模型对照失败：{exc}") from exc
-    refs = parsed.get("code_evidence") or []
-    if refs:
-        try:
-            validate_refs(refs, files, symbols, "")
-        except CiteError:
-            fallback = _gap_rules(req, resume, symbols, snippets)
-            fallback["note"] = "模型引用未通过索引校验，已改用规则检索结果。" + fallback["note"]
-            return fallback
-        refs = select_evidence(_symbols_for_refs(refs, symbols)) or refs
     resume_hit = bool(parsed.get("resume_hit"))
-    code_hit = bool(parsed.get("code_hit")) and bool(refs)
-    status = parsed.get("status") if parsed.get("status") in {"COVERED", "CODE_ONLY", "RESUME_ONLY", "MISSING"} else _status(resume_hit, code_hit)
-    if resume_hit and not code_hit:
-        status = "RESUME_ONLY"
-    compare = [] if code_hit else select_evidence(_rank_compare(req["text"], symbols))
+    merged = _combine(resume_hit, found)
+    compare = [] if merged["code_hit"] else select_evidence(_rank_compare(req["text"], symbols))
+    note = str(parsed.get("note") or "").strip()
+    # 模型说明和程序结论冲突时，以程序证据为准，并换成规则说明
+    if merged["code_level"] == "used" and (not parsed.get("code_hit") or parsed.get("status") in {"RESUME_ONLY", "MISSING"}):
+        note = merged["note"] + "（模型原先认为代码里没有对应实现，程序在索引里找到了使用证据，已按程序结果更正。）"
+    elif merged["code_level"] != "used" and (parsed.get("code_hit") or parsed.get("status") in {"COVERED", "CODE_ONLY"}):
+        note = merged["note"]
+    elif merged["code_level"] == "declared_only" or not note:
+        note = merged["note"]
+    if compare and "对比" not in note:
+        note += " 索引里有可对比的相近实现，面试时可以对照着问。"
     return {
         "requirement": req["text"],
         "category": req.get("category") or "技能",
         "resume_hit": resume_hit,
         "resume_evidence": str(parsed.get("resume_evidence") or ""),
-        "code_hit": code_hit,
-        "code_evidence": refs,
+        "code_hit": merged["code_hit"],
+        "code_level": merged["code_level"],
+        "code_evidence": merged["code_evidence"],
+        "declared_evidence": [public_ref(e) for e in found["declared"][:3]],
         "compare_evidence": compare,
-        "status": status,
-        "note": str(parsed.get("note") or _note(status, bool(compare))),
+        "status": merged["status"],
+        "note": note[:480],
     }
 
 

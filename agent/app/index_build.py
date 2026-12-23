@@ -15,6 +15,8 @@ def build_index(root: Path) -> Dict[str, Any]:
     files: List[Dict[str, Any]] = []
     symbols: List[Dict[str, Any]] = []
     snippets: Dict[str, str] = {}
+    # 依赖声明、配置、SQL 等非源码文本，只给对照找证据用，不参与出题截取
+    aux_texts: Dict[str, str] = {}
     parse_errors: List[Dict[str, str]] = []
     for rel, path in list_relative_files(root):
         text = read_text(path)
@@ -54,7 +56,24 @@ def build_index(root: Path) -> Dict[str, Any]:
         # 只保留源码文本供出题截取，不把整个仓库塞进模型
         if language in {"java", "python"}:
             snippets[rel] = safe
-    return {"files": files, "symbols": symbols, "snippets": snippets, "parse_errors": parse_errors}
+        elif _is_aux_file(rel):
+            aux_texts[rel] = safe
+    return {"files": files, "symbols": symbols, "snippets": snippets,
+            "aux_texts": aux_texts, "parse_errors": parse_errors}
+
+
+AUX_NAMES = {
+    "pom.xml", "build.gradle", "build.gradle.kts", "requirements.txt", "pyproject.toml",
+    "package.json", "application.yml", "application.yaml", "application.properties",
+    "docker-compose.yml", "docker-compose.yaml",
+}
+
+
+def _is_aux_file(rel: str) -> bool:
+    name = rel.replace(chr(92), "/").split("/")[-1].lower()
+    if name in AUX_NAMES or name.startswith("requirements"):
+        return True
+    return name.endswith(".sql") or name.endswith(".properties")
 
 
 def slice_lines(snippets: Dict[str, str], file_path: str, start: int, end: int) -> str:

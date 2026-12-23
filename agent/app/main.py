@@ -17,6 +17,7 @@ from app.java_api import set_trace_id
 from app.llm import LlmError
 from app.repo_fetch import RepoRejected, download_repo, extract_uploaded_zip
 from app.runtime import resume_interview, snapshot, start_interview
+from app.secret_guard import check_internal_token
 from app.zipsafe import ZipRejected
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -34,6 +35,7 @@ def _check(token: str | None) -> None:
 def on_startup() -> None:
     Path(settings.data_dir).mkdir(parents=True, exist_ok=True)
     Path(settings.repo_store).mkdir(parents=True, exist_ok=True)
+    check_internal_token(settings.host, settings.internal_token)
     build_graph()
     logger.info("Agent 启动，模型模式=%s", settings.model_mode)
 
@@ -106,7 +108,8 @@ def analyze(payload: AnalyzeRequest, x_internal_token: str | None = Header(defau
     index = build_index(Path(payload.repoRoot))
     try:
         requirements = split_jd(payload.jdText)
-        gaps = analyze_gaps(requirements, payload.resumeText, index["files"], index["symbols"], index["snippets"])
+        gaps = analyze_gaps(requirements, payload.resumeText, index["files"], index["symbols"], index["snippets"],
+                                 index.get("aux_texts"))
     except LlmError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {

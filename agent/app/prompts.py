@@ -17,11 +17,14 @@ JD_SYSTEM = (
 )
 
 GAP_SYSTEM = (
-    "你在做三方对照：一条 JD 要求、简历文字、仓库结构索引。"
-    "判断简历有没有体现、代码里有没有对应实现。"
-    "代码依据必须来自给定索引中的文件和行号，禁止编造。"
+    "你在做三方对照：一条 JD 要求、简历文字、程序从仓库里找到的代码证据。"
+    "CODE_EVIDENCE 里 [使用] 表示源码或 SQL 中实际使用，[配置] 表示配置文件里的连接配置，"
+    "[声明] 表示只在依赖文件里声明。"
+    "你只需要判断简历有没有体现这条要求，并在 note 里用一两句话说明简历和代码证据的关系。"
+    "代码里有没有实现由程序根据证据判定，你不要引用证据以外的文件。"
+    "note 不要超过 120 字。"
     "只返回 JSON：{\"resume_hit\":true/false,\"resume_evidence\":\"...\","
-    "\"code_hit\":true/false,\"code_evidence\":[{\"file\":\"...\",\"start\":1,\"end\":2,\"symbol\":\"...\"}],"
+    "\"code_hit\":true/false,\"code_evidence\":[],"
     "\"status\":\"COVERED|CODE_ONLY|RESUME_ONLY|MISSING\",\"note\":\"...\"}"
 )
 
