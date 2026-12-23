@@ -31,6 +31,9 @@ SKIP = {
     "CacheEvict", "BaseModel", "BackgroundTasks", "APIRouter", "Depends", "JSONResponse",
     "StateGraph", "LangGraph", "LangChain", "ChatOpenAI", "MilvusClient", "Pydantic",
     "EXPLAIN", "InnoDB", "SELECT", "WHERE", "LIMIT", "UUID", "UTF", "CPU", "GPU",
+    # 消息队列等技术的概念名词，是技术术语，不是项目里的类名
+    "Kafka", "RabbitMQ", "Rabbit", "Topic", "Partition", "Consumer", "Group", "Offset", "Broker",
+    "Producer", "Exchange", "Queue", "RocketMQ", "MongoDB", "Elasticsearch", "Nginx",
 }
 
 

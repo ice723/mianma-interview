@@ -86,7 +86,7 @@ def _raw_evaluation(question: Dict[str, Any], answer: str, snippets: Dict[str, s
                 "good_points": good,
                 "red_flags": question.get("red_flags") or [],
             })),
-            wrap("CODE", snippet[:3000]),
+            wrap("CODE", snippet[:8000]),
             wrap("ANSWER", (answer or "")[:4000]),
         ])},
         ], Usage(), checker=check_evaluation)

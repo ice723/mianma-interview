@@ -59,18 +59,75 @@ def is_flow_suitable(ref: Dict[str, Any], symbols: List[Dict[str, Any]], snippet
     path = str(ref.get("file"))
     if not path.endswith((".java", ".py")):
         return False
+    if (ref.get("symbol") or "") == "lifespan":
+        # FastAPI 的 lifespan 只是启动时建目录，不算业务逻辑
+        return False
     return symbol_role(_lookup_symbol(ref, symbols), snippets) == ROLE_BUSINESS
 
 
+def _own_and_called_text(ref: Dict[str, Any], snippets: Dict[str, str]) -> str:
+    """这段代码的文本，加上同一文件里被它直接调用的方法的文本。"""
+    lines = (snippets.get(ref.get("file") or "") or "").splitlines()
+    start = max(1, int(ref.get("start") or 1))
+    end = min(len(lines), max(start, int(ref.get("end") or start)))
+    own = "\n".join(lines[start - 1:end])
+    called = set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", own)) - {ref.get("symbol") or ""}
+    extra = []
+    for i, line in enumerate(lines):
+        m = re.search(r"\b(?:def|void|boolean|int|long|String|[A-Z]\w*(?:<[^>]*>)?)\s+([A-Za-z_]\w*)\s*\(", line)
+        if not m or m.group(1) not in called:
+            continue
+        j = i
+        while j < len(lines) and "{" not in lines[j] and ":" not in lines[j]:
+            j += 1
+        depth = 0
+        started = False
+        while j < len(lines):
+            extra.append(lines[j])
+            depth += lines[j].count("{") - lines[j].count("}")
+            started = started or "{" in lines[j]
+            if started and depth <= 0:
+                break
+            if not started and lines[j].rstrip().endswith(":") and (ref.get("file") or "").endswith(".py"):
+                k = j + 1
+                indent = len(lines[j]) - len(lines[j].lstrip())
+                while k < len(lines) and (not lines[k].strip() or len(lines[k]) - len(lines[k].lstrip()) > indent):
+                    extra.append(lines[k]); k += 1
+                break
+            j += 1
+    return own + "\n" + "\n".join(extra)
+
+
+def mentions_requirement(ref: Dict[str, Any], requirement: str, snippets: Optional[Dict[str, str]]) -> bool:
+    """这段代码的名字、文件名或代码内容里有没有出现这条要求里的技术词（例如 rabbit、redis）。"""
+    from app.topic_match import keyword_hit, requirement_keys
+    keys = [k for k in requirement_keys(requirement) if k.isascii()]
+    if not keys:
+        return False
+    # 看这段代码自己的内容和它在同一个文件里直接调用的方法：Redis 限流写在 doFilterInternal 调用的 allow 里。
+    # 不看整个文件，否则同一个文件里的其他方法（例如只列文档的 DocumentController.list）也会被当成相关。
+    text = _own_and_called_text(ref, snippets or {})
+    for k in keys:
+        if keyword_hit(k, ref.get("symbol") or "", ref.get("file") or ""):
+            return True
+        if k.lower() in text.lower():
+            return True
+    return False
+
+
 def choose_ref(refs: List[Dict[str, Any]], symbols: List[Dict[str, Any]], snippets: Optional[Dict[str, str]],
-               used_classes: Optional[set] = None) -> Dict[str, Any]:
-    """优先选有业务逻辑的类和方法；同一场已经问过的类往后排。都没有时返回空。"""
+               used_classes: Optional[set] = None, requirement: str = "") -> Dict[str, Any]:
+    """优先选有业务逻辑的类和方法；同一场已经问过的类往后排。都没有时返回空。
+    给出要求时，名字或内容里出现这项技术的代码排在前面，避免因为“问过的类往后排”而选到和这项技术无关的代码。"""
     used_classes = used_classes or set()
     refs = [r for r in refs or [] if (r.get("file") or "").endswith((".java", ".py"))]
     good = [r for r in refs if is_flow_suitable(r, symbols, snippets)]
     good = [r for r in good if not is_tiny_method(r, symbols)] or good
+    related = [r for r in good if requirement and mentions_requirement(r, requirement, snippets)]
     fresh = [r for r in good if class_key(r) not in used_classes]
-    pool = fresh or good
+    related_fresh = [r for r in fresh if r in related]
+    # 先选没问过、又和这项技术直接相关的代码；没有时允许再用和这项技术直接相关的类；都没有才按原来的顺序
+    pool = related_fresh or related or fresh or good
     methods = [r for r in pool if (r.get("kind") or "") == "方法"]
     pool = methods or pool
     return dict(pool[0]) if pool else {}
@@ -121,14 +178,14 @@ def pick_topics(gaps: List[Dict[str, Any]], weak_points: List[Dict[str, Any]],
         candidates = list(gap.get("code_evidence") or [])
         if code_ref.get("file"):
             candidates.append(code_ref)
-        ref = choose_ref(candidates, symbols, snippets, used_classes)
+        ref = choose_ref(candidates, symbols, snippets, used_classes, origin)
         if not ref and gap.get("code_evidence") == [] and gap:
             ref = {}
         if not ref and not gap:
             ref = code_ref if code_ref.get("file") and is_flow_suitable(code_ref, symbols, snippets) else {}
             if not ref:
                 extra = _business_refs_for(origin, symbols, snippets)
-                ref = choose_ref(extra, symbols, snippets, used_classes)
+                ref = choose_ref(extra, symbols, snippets, used_classes, origin)
         compare = code_ref.get("compare_evidence") or gap.get("compare_evidence") or []
         if not ref and compare:
             # 代码里没有这项技术，但有可对比的相近实现：复习时仍用对比代码出题
@@ -169,7 +226,7 @@ def pick_topics(gaps: List[Dict[str, Any]], weak_points: List[Dict[str, Any]],
         refs = gap.get("code_evidence") or []
         compare = gap.get("compare_evidence") or []
         if refs:
-            ref = choose_ref(refs, symbols, snippets, used_classes) or choose_ref(refs, symbols, snippets)
+            ref = choose_ref(refs, symbols, snippets, used_classes, requirement) or choose_ref(refs, symbols, snippets, None, requirement)
             missing = not bool(ref)
             if missing:
                 ref = {}

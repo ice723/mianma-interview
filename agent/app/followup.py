@@ -48,7 +48,8 @@ def covered_points(question: Dict[str, Any], evaluation: Dict[str, Any]) -> List
 
 def decide_followup(question: Dict[str, Any], evaluation: Dict[str, Any], followup_count: int,
                     asked_points: List[str], low_streak: int,
-                    topic_points: List[str] | None = None, topic_covered: List[str] | None = None) -> Dict[str, Any]:
+                    topic_points: List[str] | None = None, topic_covered: List[str] | None = None,
+                    topic_must: List[str] | None = None) -> Dict[str, Any]:
     """topic_points 是这个主题主问题的全部得分点，topic_covered 是这个主题到目前为止讲到过的得分点。
     不传时只看当前这道题。"""
     if followup_count >= MAX_FOLLOWUPS:
@@ -63,9 +64,15 @@ def decide_followup(question: Dict[str, Any], evaluation: Dict[str, Any], follow
         if evaluation.get("status") != "SCORED":
             missed = []
     if followup_count == 0:
+        # 先问必须讲到的得分点，再问加分点
         targets = missed[:2]
     else:
-        targets = [p for p in missed if not _hit(p, asked_points)][:1]
+        # 上一次追问已经答到“基本掌握”及以上，不再追问
+        if evaluation.get("grade") in {"掌握", "基本掌握"}:
+            return {"need_followup": False, "reason": "追问已答到基本掌握，进入下一主题"}
+        # 第二次追问只问必须讲到、还没讲到、而且上次追问没问过的得分点
+        must = list(topic_must if topic_must is not None else (question.get("must_points") or []))
+        targets = [p for p in missed if p in must and not _hit(p, asked_points)][:1]
     if not targets:
         return {"need_followup": False, "reason": "没有新的没讲到的得分点"}
     return {"need_followup": True, "targets": targets, "reason": "回答没讲到：" + "；".join(targets)}

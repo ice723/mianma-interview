@@ -26,6 +26,7 @@ from app.java_api import emit_trace, notify_complete, notify_waiting
 from app.question_gen import generate_main_question
 from app.score import TOTAL_RULE, session_total
 from app.topic_plan import pick_topics
+from app.question_gen import rephrase_question
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,7 @@ class InterviewState(TypedDict, total=False):
     asked_points: list
     topic_points: list
     topic_covered: list
+    topic_must: list
     low_streak: int
     turn_no: int
     current_question: dict
@@ -85,6 +87,7 @@ def prepare(state: InterviewState) -> InterviewState:
         "asked_points": [],
         "topic_points": [],
         "topic_covered": [],
+        "topic_must": [],
         "low_streak": 0,
         "turn_no": 1,
         "questions": [],
@@ -127,6 +130,9 @@ def ask(state: InterviewState) -> InterviewState:
                 topics[index], state.get("files") or [], state.get("symbols") or [], state.get("snippets") or {},
                 force_bad_first=bool(state.get("force_bad_cite")) and index == 0 and not previous,
             )
+            if _norm(draft.get("question")) in asked:
+                # 和已问过的题文字相同（常见于两个主题引用同一段代码）：换成本主题要求的问法，仍重复才跳过
+                draft = {**draft, "question": rephrase_question(draft)}
             if _norm(draft.get("question")) not in asked:
                 question = draft
                 break
@@ -221,11 +227,14 @@ def grade(state: InterviewState) -> InterviewState:
         topic_points = list(state.get("topic_points") or [])
     else:
         topic_points = list(question.get("must_points") or []) + list(question.get("good_points") or [])
+        topic_must = list(question.get("must_points") or [])
     topic_covered = list(state.get("topic_covered") or []) if question.get("is_followup") else []
+    if question.get("is_followup"):
+        topic_must = list(state.get("topic_must") or [])
     decision = decide_followup(question, evaluation, followup_count, asked_points, low_streak,
-                               topic_points, topic_covered)
+                               topic_points, topic_covered, topic_must)
     topic_covered = topic_covered + covered_points(question, evaluation)
-    update_topic = {"topic_points": topic_points, "topic_covered": topic_covered}
+    update_topic = {"topic_points": topic_points, "topic_covered": topic_covered, "topic_must": topic_must}
     topic_index = int(state.get("topic_index") or 0)
     turn_no = int(question.get("turn_no") or state.get("turn_no") or 1)
     update: Dict[str, Any] = {

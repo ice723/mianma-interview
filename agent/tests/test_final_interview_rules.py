@@ -174,8 +174,8 @@ def test_second_followup_changes_point_or_stops():
     # 上一次追问问的点仍然没讲到，没有新的得分点，不再追问
     d = decide_followup(q, _ev(["说明 stream 的职责"], "基本掌握"), 1, asked, 0)
     assert not d["need_followup"]
-    # 追问之后漏了另一个点，第二次追问换到这个点
-    d2 = decide_followup(q, _ev(["讲清 stream 的主要步骤"], "基本掌握"), 1, asked, 0)
+    # 追问只答到薄弱，并且漏了另一个没问过的点，第二次追问换到这个点
+    d2 = decide_followup(q, _ev(["讲清 stream 的主要步骤"], "薄弱"), 1, asked, 0)
     assert d2["targets"] == ["说明 stream 的职责"]
     fu2 = build_followup(q, d2["targets"], 2)
     assert fu2["question"].startswith("再追问一次")
@@ -268,12 +268,94 @@ def test_second_followup_uses_topic_point_not_asked_before():
     d1 = decide_followup(main, _ev([], "薄弱"), 0, [], 0, topic_points, [])
     assert d1["targets"] == ["说明 stream 的职责", "讲清 stream 的主要步骤"]
     fu1 = build_followup(main, d1["targets"], 1)
-    # 第一次追问答出了它问的两点，但主题里还有第三点没讲到，第二次追问换到第三点
-    d2 = decide_followup(fu1, _ev(d1["targets"], "掌握"), 1, d1["targets"], 0, topic_points, [])
+    # 第一次追问只答到薄弱，主题里还有第三点没讲到，第二次追问换到第三点
+    d2 = decide_followup(fu1, _ev([d1["targets"][0]], "薄弱"), 1, d1["targets"], 0, topic_points, [], topic_points)
     assert d2["need_followup"] and d2["targets"] == ["说明 stream 失败时怎么处理"]
+    # 第一次追问已经答到掌握，不再追问
+    assert not decide_followup(fu1, _ev(d1["targets"], "掌握"), 1, d1["targets"], 0, topic_points, [], topic_points)["need_followup"]
     fu2 = build_followup(fu1, d2["targets"], 2)
     assert fu2["question"] != fu1["question"] and "失败时怎么处理" in fu2["question"]
     # 第一次追问没答出它问的点，没有新的得分点可问时不再追问
     d3 = decide_followup(fu1, _ev(["说明 stream 失败时怎么处理"], "薄弱"), 1, d1["targets"], 0,
                          topic_points, ["说明 stream 失败时怎么处理"])
     assert not d3["need_followup"]
+
+
+def test_rabbitmq_topic_uses_rabbit_code_not_document_list(monkeypatch):
+    idx, gaps, topics = _repo_topics(monkeypatch)
+    t = [x for x in topics if "RabbitMQ" in x["origin_topic"]][0]
+    ref = t["code_ref"]
+    text = idx["snippets"][ref["file"]].lower()
+    assert "rabbit" in text or "rabbit" in ref["file"].lower(), ref
+    assert ref["symbol"] != "list"
+
+
+def test_redis_topic_still_uses_rate_limit_filter(monkeypatch):
+    idx, gaps, topics = _repo_topics(monkeypatch)
+    t = [x for x in topics if "Redis" in x["origin_topic"]][0]
+    assert t["code_ref"]["symbol"] == "doFilterInternal"
+
+
+def test_long_method_is_fully_given_to_scoring_model(monkeypatch):
+    from app import interview_logic
+    idx = load_repo()
+    seen = {}
+
+    def fake(messages, usage, checker=None):
+        seen["user"] = messages[-1]["content"]
+        return {"covered_points": [], "missed_points": [], "incorrect_claims": []}
+    monkeypatch.setattr(config.settings, "llm_mode", "openai")
+    monkeypatch.setattr(config.settings, "llm_api_key", "fake", raising=False)
+    monkeypatch.setattr(interview_logic, "chat_json", fake)
+    s = next(x for x in idx["symbols"] if x["symbol_name"] == "stream" and x.get("owner") == "ChatController")
+    ref = {"file": s["file_path"], "start": s["start_line"], "end": s["end_line"], "symbol": "stream", "owner": "ChatController"}
+    q = {"question": "stream 负责什么？", "code_refs": [ref], "must_points": ["说明 stream 的职责"], "good_points": [],
+         "question_kind": "code"}
+    interview_logic.evaluate_answer(q, "stream 返回 SseEmitter。", idx["symbols"], idx["snippets"])
+    assert "completeWithError" in seen["user"]
+
+
+def test_kafka_concept_words_are_not_unknown_identifiers():
+    from app.identifiers import check_identifiers
+    unknown = check_identifiers("Kafka 的 Topic 分成多个 Partition，Consumer Group 按 offset 消费。", [])["unknown"]
+    assert unknown == [], unknown
+    assert "KafkaProducerService" in check_identifiers("调用 KafkaProducerService 发送", [])["unknown"]
+
+
+def test_rabbitmq_topic_avoids_document_list_when_consumer_used_by_review(monkeypatch):
+    """复习主题先用了 IngestConsumer.onMessage 时，RabbitMQ 主题不能退到同文件里只列文档的 DocumentController.list。"""
+    idx, gaps, _ = _repo_topics(monkeypatch)
+    on_message = _ref(idx["symbols"], "onMessage")
+    weak = [{"topic": "熟悉 MySQL，了解索引优化", "point_text": "讲清 onMessage 的关键步骤", "code_ref": on_message}]
+    topics = pick_topics(gaps, weak, idx["symbols"], snippets=idx["snippets"], limit=10)
+    t = [x for x in topics if "RabbitMQ" in x["origin_topic"]][0]
+    assert t["code_ref"]["symbol"] != "list", t["code_ref"]
+    assert t["code_ref"]["symbol"] == "onMessage", t["code_ref"]
+
+
+def test_python_topic_does_not_pick_lifespan(monkeypatch):
+    """FastAPI 的 lifespan 只在启动时建目录，Python 主题应选有业务逻辑的方法。"""
+    idx, gaps, topics = _repo_topics(monkeypatch)
+    picked = [x for x in topics if "Python" in x["origin_topic"]]
+    if picked:
+        assert picked[0]["code_ref"].get("symbol") != "lifespan"
+    from app.topic_plan import is_flow_suitable
+    life = [s for s in idx["symbols"] if s["symbol_name"] == "lifespan"]
+    if life:
+        assert not is_flow_suitable(_ref(idx["symbols"], "lifespan"), idx["symbols"], idx["snippets"])
+
+
+def test_two_topics_on_same_code_do_not_drop_the_second(tmp_path, monkeypatch):
+    """两个主题引用同一段代码、规则题文字相同时，第二个主题改用本主题要求的问法，不能被当成重复题跳过。"""
+    same = [
+        {"requirement": "熟悉 Java", "status": "COVERED",
+         "code_evidence": [{"file": "src/Demo.java", "start": 2, "end": 7, "symbol": "ingest", "kind": "方法"}]},
+        {"requirement": "了解消息处理", "status": "COVERED",
+         "code_evidence": [{"file": "src/Demo.java", "start": 2, "end": 7, "symbol": "ingest", "kind": "方法"}]},
+    ]
+    values = _run(tmp_path, monkeypatch, same, "不知道")
+    mains = [q for q in values["report"]["questions"] if not q["is_followup"]]
+    assert len(mains) == 2, [q["question"] for q in mains]
+    assert mains[0]["question"] != mains[1]["question"]
+    assert "消息处理" in mains[1]["question"]
+    assert len(mains[1]["question"]) <= 120
