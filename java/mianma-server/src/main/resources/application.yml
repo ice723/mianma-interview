@@ -1,5 +1,7 @@
 server:
   port: ${SERVER_PORT:8081}
+  # 本机启动默认只监听 127.0.0.1；Docker Compose 里单独设成 0.0.0.0
+  address: ${SERVER_ADDRESS:127.0.0.1}
 
 spring:
   application:

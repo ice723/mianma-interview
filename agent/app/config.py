@@ -29,7 +29,7 @@ def env_int(name: str, default: int) -> int:
 
 
 class Settings:
-    host = env("AGENT_HOST", "0.0.0.0")
+    host = env("AGENT_HOST", "127.0.0.1")
     port = env_int("AGENT_PORT", 8000)
 
     internal_token = env("INTERNAL_TOKEN", "change-me-internal-token")

@@ -26,6 +26,8 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN}
       AGENT_BASE_URL: http://agent:8000
+      # 容器之间要互相访问，容器内监听 0.0.0.0；宿主机端口仍建议只给本机使用
+      SERVER_ADDRESS: 0.0.0.0
       DATA_DIR: /data
       JAVA_OPTS: -Xms96m -Xmx320m -XX:+UseSerialGC
     volumes:
@@ -42,6 +44,7 @@ services:
     environment:
       INTERNAL_TOKEN: ${INTERNAL_TOKEN}
       JAVA_BASE_URL: http://server:8081
+      AGENT_HOST: 0.0.0.0
       LLM_MODE: ${LLM_MODE}
       LLM_API_BASE: ${LLM_API_BASE}
       LLM_API_KEY: ${LLM_API_KEY}
