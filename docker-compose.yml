@@ -5,6 +5,10 @@ services:
     command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--innodb-buffer-pool-size=128M", "--performance-schema=OFF"]
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      # 首次初始化时按 .env 的随机密码创建应用用户；sql/01-init.sql 不再写死密码
+      MYSQL_DATABASE: mianma
+      MYSQL_USER: mianma
+      MYSQL_PASSWORD: ${MYSQL_APP_PASSWORD}
     volumes:
       - ./sql:/docker-entrypoint-initdb.d:ro
       - mysql-data:/var/lib/mysql

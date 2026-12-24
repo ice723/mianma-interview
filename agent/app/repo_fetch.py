@@ -1,4 +1,4 @@
-"""只允许 github.com / gitee.com 的公开仓库。下载 zip，记录 commit，不解压执行。"""
+"""只允许 github.com / gitee.com 的公开仓库。用 git 浅拉取指定 commit 并打包，记录 commit，不执行仓库代码。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import ipaddress
 import re
 import socket
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Dict, List, Tuple
 from urllib.parse import urlparse
 
 import httpx
@@ -102,66 +102,108 @@ def _checked_redirect(current: str, location: str) -> str:
     return target
 
 
-def resolve_commit(platform: str, owner: str, repo: str) -> Tuple[str, str]:
-    if platform == "github":
-        meta = _get(f"https://api.github.com/repos/{owner}/{repo}")
-        if meta.status_code == 404:
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
+
+
+def _git_env() -> Dict[str, str]:
+    import os
+    env = dict(os.environ)
+    # 不弹账号密码，不读用户或系统的 git 配置，不走任何凭据
+    env.update({
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_ASKPASS": "",
+        "GCM_INTERACTIVE": "never",
+    })
+    for key in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy"):
+        env.pop(key, None)
+    return env
+
+
+GIT_SAFE_OPTS = [
+    "-c", "http.followRedirects=false",
+    "-c", "protocol.file.allow=never",
+    "-c", "protocol.ext.allow=never",
+    "-c", "core.hooksPath=/dev/null",
+    "-c", "credential.helper=",
+]
+
+
+def _git(args: List[str], cwd: Path | None = None, timeout: float = 90) -> str:
+    import subprocess
+    try:
+        proc = subprocess.run(
+            ["git", *GIT_SAFE_OPTS, *args],
+            cwd=str(cwd) if cwd else None,
+            env=_git_env(),
+            capture_output=True,
+            timeout=timeout,
+        )
+    except FileNotFoundError as exc:
+        raise RepoRejected("服务器上没有安装 git，无法下载仓库") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RepoRejected("下载仓库超时") from exc
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", "replace")
+        if "not found" in err.lower() or "does not exist" in err.lower() or "could not be found" in err.lower():
             raise RepoRejected("仓库不存在或不是公开仓库")
-        if meta.status_code >= 400:
-            raise RepoRejected(f"读取 GitHub 仓库信息失败 HTTP {meta.status_code}")
-        default_branch = meta.json().get("default_branch") or "main"
-        commit = _get(f"https://api.github.com/repos/{owner}/{repo}/commits/{default_branch}")
-        if commit.status_code >= 400:
-            raise RepoRejected(f"读取 commit 失败 HTTP {commit.status_code}")
-        sha = commit.json().get("sha") or ""
-        if not sha:
-            raise RepoRejected("没有读到 commit")
-        return sha, default_branch
-    meta = _get(f"https://gitee.com/api/v5/repos/{owner}/{repo}")
-    if meta.status_code >= 400:
-        raise RepoRejected(f"读取 Gitee 仓库信息失败 HTTP {meta.status_code}")
-    default_branch = meta.json().get("default_branch") or "master"
-    commits = _get(f"https://gitee.com/api/v5/repos/{owner}/{repo}/commits?sha={default_branch}&per_page=1")
-    if commits.status_code >= 400:
-        raise RepoRejected(f"读取 Gitee commit 失败 HTTP {commits.status_code}")
-    data = commits.json()
-    sha = ""
-    if isinstance(data, list) and data:
-        sha = data[0].get("sha") or ""
-    if not sha:
+        raise RepoRejected("读取仓库失败，请确认是公开仓库，或改为上传 zip")
+    return proc.stdout.decode("utf-8", "replace")
+
+
+def _clone_url(platform: str, owner: str, repo: str) -> str:
+    host = "gitee.com" if platform == "gitee" else "github.com"
+    return f"https://{host}/{owner}/{repo}.git"
+
+
+def resolve_commit(platform: str, owner: str, repo: str) -> Tuple[str, str]:
+    """用 git ls-remote 读默认分支和最新 commit。不走 GitHub REST 接口，避免未登录每小时 60 次的限制。"""
+    out = _git(["ls-remote", "--symref", _clone_url(platform, owner, repo), "HEAD"], timeout=45)
+    branch, sha = "", ""
+    for line in out.splitlines():
+        if line.startswith("ref:"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].startswith("refs/heads/"):
+                branch = parts[1][len("refs/heads/"):]
+        elif line.endswith("\tHEAD") or line.endswith(" HEAD"):
+            sha = line.split()[0].lower()
+    if not sha or not SHA_RE.match(sha):
         raise RepoRejected("没有读到 commit")
-    return sha, default_branch
+    if not branch or not BRANCH_RE.match(branch):
+        branch = "master" if platform == "gitee" else "main"
+    return sha, branch
 
 
 def download_repo(url: str, dest_dir: Path) -> Dict[str, str]:
+    """浅拉取指定 commit，再用 git archive 生成 zip，交给原来的安全解压。仓库里的钩子和代码都不会执行。"""
     platform, owner, repo = parse_repo_url(url)
     sha, branch = resolve_commit(platform, owner, repo)
     dest_dir.mkdir(parents=True, exist_ok=True)
     zip_path = dest_dir / "src.zip"
-    if platform == "github":
-        zip_url = f"https://codeload.github.com/{owner}/{repo}/zip/{sha}"
-    else:
-        zip_url = f"https://gitee.com/{owner}/{repo}/repository/archive/{sha}.zip"
-    # 下载 zip 也可能跳转（例如 codeload 跳到对象存储），每一跳都检查协议和主机
-    current = zip_url
-    with httpx.Client(follow_redirects=False, timeout=60) as client:
-        for _ in range(4):
-            with client.stream("GET", current, headers={"User-Agent": "mianma-interview"}) as resp:
-                if resp.is_redirect:
-                    current = _checked_redirect(current, resp.headers.get("location") or "")
-                    continue
-                if resp.status_code >= 400:
-                    raise RepoRejected(f"下载仓库失败 HTTP {resp.status_code}")
-                written = 0
-                with open(zip_path, "wb") as out:
-                    for chunk in resp.iter_bytes():
-                        written += len(chunk)
-                        if written > settings.max_zip_bytes:
-                            raise ZipRejected("下载的压缩包超过大小上限")
-                        out.write(chunk)
-            break
-        else:
-            raise RepoRejected("下载仓库时跳转次数过多")
+    git_dir = dest_dir / "git-tmp"
+    if git_dir.exists():
+        _rmtree(git_dir)
+    git_dir.mkdir(parents=True)
+    try:
+        _git(["init", "-q"], cwd=git_dir)
+        _git(["fetch", "-q", "--depth", "1", "--no-tags", _clone_url(platform, owner, repo), sha], cwd=git_dir, timeout=180)
+        fetched = _git(["rev-parse", "FETCH_HEAD"], cwd=git_dir).strip().lower()
+        if fetched != sha:
+            raise RepoRejected("下载到的提交和记录的 commit 不一致")
+        # 仓库总体积上限：按 git 对象大小粗略限制，避免超大仓库占满磁盘
+        size_kb = 0
+        for line in _git(["count-objects", "-v"], cwd=git_dir).splitlines():
+            if line.startswith("size-pack:") or line.startswith("size:"):
+                size_kb += int(line.split(":", 1)[1].strip() or 0)
+        if size_kb * 1024 > settings.max_zip_bytes * 4:
+            raise ZipRejected("仓库体积超过上限")
+        _git(["archive", "--format=zip", "-o", str(zip_path.resolve()), "FETCH_HEAD"], cwd=git_dir)
+    finally:
+        _rmtree(git_dir)
+    if zip_path.stat().st_size > settings.max_zip_bytes:
+        raise ZipRejected("下载的压缩包超过大小上限")
     extract_dir = dest_dir / "src"
     if extract_dir.exists():
         _rmtree(extract_dir)

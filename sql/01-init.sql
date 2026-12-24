@@ -2,10 +2,9 @@
 SET NAMES utf8mb4;
 
 CREATE DATABASE IF NOT EXISTS mianma DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER IF NOT EXISTS 'mianma'@'%' IDENTIFIED BY 'change-me-app';
-CREATE USER IF NOT EXISTS 'mianma'@'localhost' IDENTIFIED BY 'change-me-app';
+-- 应用用户 mianma 由 MySQL 镜像根据 MYSQL_USER / MYSQL_PASSWORD（即 .env 的 MYSQL_APP_PASSWORD）创建，
+-- 这里不再写死密码，避免和 .env 里的随机密码不一致导致 Access denied。
 GRANT ALL PRIVILEGES ON mianma.* TO 'mianma'@'%';
-GRANT ALL PRIVILEGES ON mianma.* TO 'mianma'@'localhost';
 FLUSH PRIVILEGES;
 
 USE mianma;

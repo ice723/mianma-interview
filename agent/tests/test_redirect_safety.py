@@ -1,39 +1,43 @@
-"""下载仓库 zip 时的跳转也要检查目标主机，不能跟着跳到未允许的地址。"""
+"""用 git 下载仓库时不跟随跳转，也不会被带到未允许的地址。"""
 
-import io
-import zipfile
+import subprocess
 
-import httpx
 import pytest
 
 from app import repo_fetch
 from app.repo_fetch import RepoRejected
 
 
-def _zip_bytes():
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("repo-main/a.py", "def f():\n    return 1\n")
-    return buf.getvalue()
+def test_git_download_disables_redirects_and_only_uses_allowed_host(monkeypatch, tmp_path):
+    calls = []
 
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        env = kwargs.get("env") or {}
+        assert env.get("GIT_TERMINAL_PROMPT") == "0"
+        if "ls-remote" in cmd:
+            out = b"ref: refs/heads/main\tHEAD\n" + b"a" * 40 + b"\tHEAD\n"
+            return subprocess.CompletedProcess(cmd, 0, out, b"")
+        if "rev-parse" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, b"a" * 40 + b"\n", b"")
+        if "fetch" in cmd:
+            # 模拟远端要求跳到内网地址：git 配置禁止跳转，所以这里直接失败
+            return subprocess.CompletedProcess(cmd, 128, b"", b"unable to access: redirect")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
 
-def test_zip_download_rejects_redirect_to_other_host(monkeypatch, tmp_path):
-    monkeypatch.setattr(repo_fetch, "resolve_commit", lambda *a: ("abc123", "main"))
-    seen = []
-
-    def handler(request):
-        seen.append(str(request.url))
-        if request.url.host == "codeload.github.com":
-            return httpx.Response(302, headers={"location": "http://127.0.0.1:9/internal"})
-        return httpx.Response(200, content=_zip_bytes())
-
-    real_client = httpx.Client
-
-    def fake_client(*args, **kwargs):
-        kwargs["transport"] = httpx.MockTransport(handler)
-        return real_client(*args, **kwargs)
-
-    monkeypatch.setattr(repo_fetch.httpx, "Client", fake_client)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     with pytest.raises(RepoRejected):
         repo_fetch.download_repo("https://github.com/ice723/zhiqi-kb-pro", tmp_path)
-    assert not any("127.0.0.1" in url for url in seen), seen
+    assert calls
+    for cmd in calls:
+        assert "http.followRedirects=false" in cmd
+        assert "protocol.file.allow=never" in cmd
+        for part in cmd:
+            if isinstance(part, str) and part.startswith(("http://", "https://")):
+                assert part.startswith(("https://github.com/", "https://gitee.com/")), part
+            assert "127.0.0.1" not in str(part)
+
+
+def test_repo_url_outside_allowlist_is_rejected(tmp_path):
+    with pytest.raises(RepoRejected):
+        repo_fetch.download_repo("https://example.com/ice723/zhiqi-kb-pro", tmp_path)
