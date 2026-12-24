@@ -32,6 +32,12 @@
 - 为什么这样做：拉仓库和建索引比较慢，创建岗位后立刻返回，状态先记为 PARSING。V1 不用消息队列，用后台线程即可。
 - 已知局限：进程重启后，原来的后台线程不会自动续跑。`ParseRecovery` 会把仍为 PARSING、STARTING、SCORING 的记录标成 FAILED，并写明原因，需要用户重新提交或重新开始。等待回答中的面试不走这条失败标记，仍靠 checkpoint 恢复。
 
+## 登录验证码
+
+- 对应代码：`java/mianma-server/src/main/java/com/mianma/auth/service/CaptchaService.java` 的 `issue`、`consume`；`AuthController.java` 的 `captcha`、`login`；`frontend/src/views/LoginView.vue`
+- 为什么这样做：验证码由后端生成图片并保存，登录时先校验再比对密码。校验后立刻作废，默认 120 秒过期。接口只返回编号和图片，不返回验证码原文。
+- 已知局限：验证码存在单个 Java 进程内，重启后失效，需要重新获取。
+
 ## 限流
 
 - 对应代码：`java/mianma-server/src/main/java/com/mianma/server/UserRateLimiter.java` 的 `tryAcquire`；`AuthRateLimitFilter.java` 的 `doFilterInternal`、`triggersModel`

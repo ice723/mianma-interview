@@ -1,5 +1,7 @@
 package com.mianma.interview;
 
+import com.mianma.auth.LoginTestSupport;
+import com.mianma.auth.service.CaptchaService;
 import com.mianma.interview.client.AgentClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -8,7 +10,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.http.MediaType;
 
 import java.util.Map;
@@ -33,6 +34,9 @@ class ScoringResumeWaitingTest {
     @Autowired
     JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    CaptchaService captchaService;
+
     @MockBean
     AgentClient agentClient;
 
@@ -56,11 +60,7 @@ class ScoringResumeWaitingTest {
 
         // 评分后下一题出题失败：Python 记为失败，查询场次时应同步为失败
         when(agentClient.getInterview(anyString())).thenReturn(Map.of("status", "RUNNING", "meta", Map.of("status", "FAILED")));
-        MvcResult login = mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"username\":\"student\",\"password\":\"Student@123\"}")).andReturn();
-        String body = login.getResponse().getContentAsString();
-        int start = body.indexOf("\"token\":\"") + 9;
-        String token = body.substring(start, body.indexOf("\"", start));
+        String token = LoginTestSupport.login(mockMvc, captchaService, "student", "Student@123");
         mockMvc.perform(get("/api/interviews/60").header("Authorization", "Bearer " + token)).andReturn();
         assertEquals("FAILED", status(60));
     }

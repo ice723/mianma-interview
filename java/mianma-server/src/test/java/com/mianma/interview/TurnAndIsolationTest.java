@@ -1,5 +1,7 @@
 package com.mianma.interview;
 
+import com.mianma.auth.LoginTestSupport;
+import com.mianma.auth.service.CaptchaService;
 import com.mianma.interview.service.IdentifierCheck;
 import com.mianma.interview.service.RepoUrlGuard;
 import com.mianma.interview.service.TurnGuard;
@@ -29,6 +31,9 @@ class TurnAndIsolationTest {
 
     @Autowired
     JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    CaptchaService captchaService;
 
     @Test
     void duplicateAndOutOfOrderTurns() {
@@ -99,13 +104,6 @@ class TurnAndIsolationTest {
     }
 
     private String login(String username, String password) throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/auth/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}"))
-                .andReturn();
-        String body = result.getResponse().getContentAsString();
-        int start = body.indexOf("\"token\":\"") + 9;
-        int end = body.indexOf("\"", start);
-        return body.substring(start, end);
+        return LoginTestSupport.login(mockMvc, captchaService, username, password);
     }
 }
