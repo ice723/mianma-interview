@@ -54,9 +54,10 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
         try {
             String path = request.getRequestURI();
             boolean login = "/api/auth/login".equals(path);
+            boolean captcha = "/api/auth/captcha".equals(path) && "GET".equalsIgnoreCase(request.getMethod());
             String identity;
             HttpServletRequest effective = request;
-            if (!login) {
+            if (!login && !captcha) {
                 String auth = request.getHeader("Authorization");
                 if (auth == null || !auth.startsWith("Bearer ")) {
                     write(response, 401, "未登录");

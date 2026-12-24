@@ -1,5 +1,7 @@
 package com.mianma.interview;
 
+import com.mianma.auth.LoginTestSupport;
+import com.mianma.auth.service.CaptchaService;
 import com.mianma.interview.client.AgentClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +34,9 @@ class AgentFailureStateTest {
     @Autowired
     JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    CaptchaService captchaService;
+
     @MockBean
     AgentClient agentClient;
 
@@ -60,12 +65,6 @@ class AgentFailureStateTest {
     }
 
     private String login() throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/auth/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"student\",\"password\":\"Student@123\"}"))
-                .andReturn();
-        String body = result.getResponse().getContentAsString();
-        int start = body.indexOf("\"token\":\"") + 9;
-        return body.substring(start, body.indexOf("\"", start));
+        return LoginTestSupport.login(mockMvc, captchaService, "student", "Student@123");
     }
 }

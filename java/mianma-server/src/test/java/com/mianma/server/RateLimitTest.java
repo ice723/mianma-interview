@@ -1,5 +1,7 @@
 package com.mianma.server;
 
+import com.mianma.auth.LoginTestSupport;
+import com.mianma.auth.service.CaptchaService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -30,6 +32,9 @@ class RateLimitTest {
     @Autowired
     MockMvc mockMvc;
 
+    @Autowired
+    CaptchaService captchaService;
+
     @Test
     void loginIsLimitedByIp() throws Exception {
         mockMvc.perform(login()).andExpect(status().isOk());
@@ -50,6 +55,6 @@ class RateLimitTest {
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder login() {
         return post("/api/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"username\":\"student\",\"password\":\"Student@123\"}");
+                .content(LoginTestSupport.loginBody(captchaService, "student", "Student@123"));
     }
 }

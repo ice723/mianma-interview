@@ -34,6 +34,7 @@ mianma:
   data-dir: ${DATA_DIR:./data}
   rate-limit-per-minute: ${RATE_LIMIT_PER_MINUTE:180}
   login-rate-limit-per-minute: ${LOGIN_RATE_LIMIT_PER_MINUTE:10}
+  captcha-ttl-seconds: ${CAPTCHA_TTL_SECONDS:120}
   model-rate-limit-per-minute: ${MODEL_RATE_LIMIT_PER_MINUTE:30}
   agent-circuit-failures: ${AGENT_CIRCUIT_FAILURES:4}
   agent-circuit-open-seconds: ${AGENT_CIRCUIT_OPEN_SECONDS:20}

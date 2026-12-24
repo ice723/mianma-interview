@@ -17,8 +17,12 @@ export const useAuthStore = defineStore("auth", {
     pageMode: "",
   }),
   actions: {
-    async login(username: string, password: string) {
-      const { data } = await http.post("/auth/login", { username, password });
+    async fetchCaptcha() {
+      const { data } = await http.get("/auth/captcha");
+      return data.data as { captchaId: string; image: string };
+    },
+    async login(username: string, password: string, captchaId: string, captchaCode: string) {
+      const { data } = await http.post("/auth/login", { username, password, captchaId, captchaCode });
       this.token = data.data.token;
       this.user = data.data.user;
       localStorage.setItem("mianma_token", this.token);
