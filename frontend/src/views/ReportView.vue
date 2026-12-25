@@ -1,22 +1,34 @@
 <template>
   <div class="page" v-if="view">
-    <div class="card">
+    <div class="card score-card">
+      <p class="page-kicker">本场结果</p>
       <h2>复盘报告</h2>
-      <p class="muted">模式：{{ modeLabel(view.session.modelMode) }}</p>
+      <div class="meta-row">
+        <span class="chip">模式：{{ modeLabel(view.session.modelMode) }}</span>
+      </div>
       <p v-if="view.session.modelMode === 'mock'" class="mock-inline">本报告是模拟规则结果，不能当成真实模型评分。</p>
-      <p>总分：{{ view.session.totalScore ?? "无法评分" }} · 等级：{{ view.session.grade }}</p>
+      <div class="score-hero">
+        <div>
+          <div class="muted">总分</div>
+          <strong>{{ view.session.totalScore ?? "无法评分" }}</strong>
+        </div>
+        <div>
+          <div class="muted">等级</div>
+          <strong>{{ view.session.grade }}</strong>
+        </div>
+      </div>
       <p class="muted">{{ totalRule }}</p>
       <p v-if="view.report?.haltReason" class="muted">结束原因：{{ view.report.haltReason }}</p>
     </div>
     <div class="card" v-if="weakPoints.length">
       <h3>本场没讲到的内容</h3>
-      <ul>
+      <ul class="weak-list">
         <li v-for="(w, idx) in weakPoints" :key="'w' + idx">
           {{ w.topic }}：{{ w.point_text }}<span v-if="w.code_ref?.file" class="muted">（{{ w.code_ref.file }} 第 {{ w.code_ref.start }}-{{ w.code_ref.end }} 行）</span>
         </li>
       </ul>
     </div>
-    <details class="card" v-for="group in groups" :key="group.topic" open>
+    <details class="card topic-card" v-for="group in groups" :key="group.topic" open>
       <summary>
         <strong>{{ group.topic }}</strong>
         <span class="muted"> · {{ group.turns.length }} 轮 · 主题得分 {{ group.score }}</span>
@@ -113,12 +125,27 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.mock-inline { color: #8a4b12; font-weight: 700; }
-.err { color: #a33; }
-ul { margin: 6px 0 10px 18px; padding: 0; }
-summary { cursor: pointer; }
-.turn { border-top: 1px solid var(--line); padding: 6px 0; }
+.score-hero {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(120px, 180px));
+  gap: 12px;
+  margin: 8px 0 14px;
+}
+.score-hero > div {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #f4f8f8;
+  border: 1px solid var(--line);
+}
+.score-hero strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 28px;
+  letter-spacing: -0.03em;
+}
+.weak-list { margin: 8px 0 0 18px; padding: 0; }
+.topic-card summary { cursor: pointer; }
+.turn { border-top: 1px solid var(--line); padding: 12px 0 4px; }
 .turn p { margin: 4px 0; }
 .answer { white-space: pre-wrap; }
-.tag { background: #eef; padding: 0 6px; border-radius: 4px; margin-right: 4px; }
 </style>

@@ -1,9 +1,20 @@
 <template>
   <div class="login-wrap">
+    <section class="login-hero">
+      <div class="hero-mark">码</div>
+      <p class="page-kicker">MIANMA INTERVIEW</p>
+      <h1>对照代码的模拟面试</h1>
+      <p class="hero-copy">对照岗位要求、简历和自己的项目代码，再做模拟面试。没有配置模型 Key 时会进入 mock 模式。</p>
+      <ul class="hero-points">
+        <li>先看 JD、简历和仓库是否对得上</li>
+        <li>围绕真实代码提问、追问和复盘</li>
+        <li>薄弱点留给下一场优先练习</li>
+      </ul>
+    </section>
     <div class="card login-card">
-      <h1>登录面码</h1>
-      <p class="muted">对照岗位要求、简历和自己的项目代码，再做模拟面试。没有配置模型 Key 时会进入 mock 模式。</p>
-      <el-form @submit.prevent="onSubmit">
+      <h2>登录面码</h2>
+      <p class="muted">使用用户名、密码和验证码进入练习。</p>
+      <el-form label-position="top" @submit.prevent="onSubmit">
         <el-form-item label="用户名">
           <el-input v-model="username" autocomplete="username" />
         </el-form-item>
@@ -76,19 +87,66 @@ auth.pageMode = "";
 </script>
 
 <style scoped>
-.login-wrap { min-height: 100vh; display: grid; place-items: center; }
-.login-card { width: 420px; }
-.err { color: #a33; }
+.login-wrap {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(280px, 1.05fr) minmax(320px, 440px);
+  gap: 48px;
+  align-items: center;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 40px 28px;
+}
+.login-hero { padding: 12px 8px; }
+.hero-mark {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--header);
+  color: #f4fffe;
+  font-weight: 700;
+  margin-bottom: 18px;
+}
+.hero-copy {
+  max-width: 460px;
+  color: var(--muted);
+  font-size: 15px;
+}
+.hero-points {
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+}
+.hero-points li {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid var(--line);
+}
+.login-card { width: 100%; margin: 0; padding: 28px; }
+.login-card h2 { margin-bottom: 6px; }
+.login-card .muted { margin: 0 0 18px; }
 .captcha-row { display: flex; gap: 8px; width: 100%; align-items: center; }
 .captcha-btn {
   flex: 0 0 132px;
   height: 44px;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  background: #f7f3ea;
+  border-radius: 10px;
+  background: #f7fbfb;
   cursor: pointer;
   overflow: hidden;
 }
 .captcha-btn img { display: block; width: 132px; height: 44px; }
+@media (max-width: 860px) {
+  .login-wrap {
+    grid-template-columns: 1fr;
+    gap: 20px;
+    padding: 24px 16px 40px;
+  }
+}
 </style>

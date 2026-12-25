@@ -1,13 +1,21 @@
 <template>
   <div class="page">
-    <div class="card">
-      <h2>薄弱点</h2>
-      <p class="muted">漏掉的得分点会记在这里。下一场面试会优先考还没掌握的条目。</p>
-      <div v-for="item in list" :key="item.id" class="row">
-        <strong>{{ item.pointText }}</strong>
-        <span class="tag">{{ item.status }}</span>
-        <span class="muted">{{ item.topic }} · 漏了 {{ item.missCount }} 次</span>
+    <div class="page-head">
+      <div>
+        <p class="page-kicker">下一场优先练</p>
+        <h2>薄弱点</h2>
+        <p class="muted">漏掉的得分点会记在这里。下一场面试会优先考还没掌握的条目。</p>
       </div>
+    </div>
+    <div class="card">
+      <div v-if="!list.length" class="empty">还没有薄弱点。完成一场面试后，没讲到的内容会记在这里。</div>
+      <article v-for="item in list" :key="item.id" class="weak-row">
+        <div>
+          <strong>{{ item.pointText }}</strong>
+          <div class="muted">{{ item.topic }} · 漏了 {{ item.missCount }} 次</div>
+        </div>
+        <span class="tag tag-warn">{{ item.status }}</span>
+      </article>
     </div>
   </div>
 </template>
@@ -26,5 +34,13 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.row { display: flex; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.weak-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.weak-row:first-of-type { border-top: 0; padding-top: 4px; }
 </style>

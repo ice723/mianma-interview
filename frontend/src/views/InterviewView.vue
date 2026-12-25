@@ -1,29 +1,42 @@
 <template>
-  <div class="page" v-if="view">
+  <div class="page interview-page" v-if="view">
     <div class="card">
+      <p class="page-kicker">进行中的练习</p>
       <h2>模拟面试</h2>
-      <p class="muted">状态：{{ statusLabel(view.session.status) }} · 第 {{ view.session.currentTurn }} 轮 · 模式：{{ modeLabel(view.session.modelMode) }}</p>
+      <div class="meta-row">
+        <span class="chip">状态：{{ statusLabel(view.session.status) }}</span>
+        <span class="chip">第 {{ view.session.currentTurn }} 轮</span>
+        <span class="chip">模式：{{ modeLabel(view.session.modelMode) }}</span>
+      </div>
       <p v-if="view.session.modelMode === 'mock'" class="mock-inline">本场是模拟规则结果，题目和追问由规则生成。</p>
       <p v-if="view.session.status === 'FAILED'" class="err">{{ view.session.errorMessage || "本场面试已中断" }}</p>
     </div>
-    <div class="card" v-if="view.question">
-      <div class="muted">{{ view.question.topic }} <span v-if="view.question.isFollowup" class="tag">追问</span></div>
-      <ul v-if="contextLines.length" class="context">
-        <li v-for="(line, idx) in contextLines" :key="'ctx' + idx">{{ line }}</li>
-      </ul>
-      <h3>{{ view.question.questionText }}</h3>
-      <div v-if="refs.length">
-        <div>对照位置：</div>
-        <ul>
-          <li v-for="(item, idx) in refs" :key="idx">{{ evidenceLine(item) }}</li>
+    <div class="interview-grid" v-if="view.question">
+      <div class="card question-card">
+        <div class="topic-row">
+          <span class="muted">{{ view.question.topic }}</span>
+          <span v-if="view.question.isFollowup" class="tag tag-warn">追问</span>
+        </div>
+        <ul v-if="contextLines.length" class="context">
+          <li v-for="(line, idx) in contextLines" :key="'ctx' + idx">{{ line }}</li>
         </ul>
+        <h3>{{ view.question.questionText }}</h3>
+        <div v-if="refs.length" class="refs">
+          <div class="muted">对照位置：</div>
+          <ul>
+            <li v-for="(item, idx) in refs" :key="idx">{{ evidenceLine(item) }}</li>
+          </ul>
+        </div>
+        <pre v-if="view.question.snippet" class="code-block snippet">{{ view.question.snippet }}</pre>
       </div>
-      <pre v-if="view.question.snippet">{{ view.question.snippet }}</pre>
-      <el-input v-model="answer" type="textarea" :rows="6" placeholder="结合题目回答。刷新页面后可以继续。" />
-      <div style="margin-top:12px">
-        <el-button type="primary" :loading="sending" :disabled="view.session.status !== 'WAITING_ANSWER'" @click="submit">提交回答</el-button>
+      <div class="card answer-card">
+        <h3>你的回答</h3>
+        <el-input v-model="answer" type="textarea" :rows="10" placeholder="结合题目回答。刷新页面后可以继续。" />
+        <div class="answer-actions">
+          <el-button type="primary" :loading="sending" :disabled="view.session.status !== 'WAITING_ANSWER'" @click="submit">提交回答</el-button>
+        </div>
+        <p v-if="error" class="err">{{ error }}</p>
       </div>
-      <p v-if="error" class="err">{{ error }}</p>
     </div>
     <div class="card" v-if="view.session.status === 'FAILED' && answered.length">
       <h3>已回答的内容</h3>
@@ -33,7 +46,7 @@
         <div>回答：{{ item.answerText }}</div>
       </div>
     </div>
-    <div class="card" v-else-if="!view.question && view.session.status !== 'FAILED'">
+    <div class="card waiting" v-else-if="!view.question && view.session.status !== 'FAILED'">
       <p>正在出题或评分，请稍候。中途退出后回到本页即可继续。</p>
     </div>
   </div>
@@ -114,9 +127,49 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.err { color: #a33; }
-.mock-inline { color: #8a4b12; font-weight: 700; }
-.answered { margin: 8px 0; padding: 6px 10px; background: #f6f7f9; border-radius: 6px; white-space: pre-wrap; }
-.context { margin: 6px 0; padding: 6px 10px; list-style: none; background: #f6f7f9; border-radius: 6px; font-size: 13px; color: #555; }
+.topic-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.answered {
+  margin: 8px 0;
+  padding: 12px 14px;
+  background: #f6f8f8;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  white-space: pre-wrap;
+}
+.context {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  list-style: none;
+  background: #f4f8f8;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+  color: #41525c;
+}
+.refs { margin-bottom: 10px; }
+.interview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.75fr);
+  gap: 16px;
+  align-items: start;
+}
+.answer-card { position: sticky; top: 84px; }
+.answer-card h3 { margin-bottom: 12px; }
+.snippet {
+  max-height: 420px;
+  margin: 0;
+}
+.answer-actions { margin-top: 12px; }
+@media (max-width: 960px) {
+  .interview-grid { grid-template-columns: 1fr; }
+  .answer-card { position: static; }
+}
+.waiting p { margin: 0; }
 ul { margin: 6px 0 10px 18px; padding: 0; }
+li { word-break: break-all; }
 </style>

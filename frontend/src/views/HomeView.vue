@@ -1,25 +1,48 @@
 <template>
   <div class="page">
-    <div class="card">
-      <h2>新建目标岗位</h2>
-      <p class="muted">贴 JD、简历，再给公开仓库地址或 zip。系统只读解析代码，不会运行仓库里的程序。</p>
-      <el-form label-width="110px">
-        <el-form-item label="岗位名称"><el-input v-model="form.title" /></el-form-item>
-        <el-form-item label="岗位要求"><el-input v-model="form.jdText" type="textarea" :rows="5" /></el-form-item>
-        <el-form-item label="简历文本"><el-input v-model="form.resumeText" type="textarea" :rows="5" /></el-form-item>
-        <el-form-item label="简历 PDF"><input type="file" accept=".pdf" @change="onResume" /></el-form-item>
-        <el-form-item label="仓库地址"><el-input v-model="form.repoUrl" placeholder="https://github.com/owner/repo" /></el-form-item>
-        <el-form-item label="或上传 zip"><input type="file" accept=".zip" @change="onZip" /></el-form-item>
-        <el-button type="primary" :loading="saving" @click="create">保存并开始对照</el-button>
-      </el-form>
-      <p v-if="error" class="err">{{ error }}</p>
+    <div class="page-head">
+      <div>
+        <p class="page-kicker">开始一场对照</p>
+        <h2>新建目标岗位</h2>
+        <p class="muted">贴 JD、简历，再给公开仓库地址或 zip。系统只读解析代码，不会运行仓库里的程序。</p>
+      </div>
     </div>
-    <div class="card">
-      <h3>我的目标岗位</h3>
-      <div v-for="item in list" :key="item.id" class="row">
-        <router-link :to="'/targets/' + item.id">{{ item.title }}</router-link>
-        <span class="tag">{{ statusLabel(item.status) }}</span>
-        <span class="muted">{{ modeLabel(item.modelMode) }}</span>
+    <div class="home-grid">
+      <div class="card">
+        <el-form label-position="top">
+          <el-form-item label="岗位名称"><el-input v-model="form.title" /></el-form-item>
+          <el-form-item label="岗位要求"><el-input v-model="form.jdText" type="textarea" :rows="5" /></el-form-item>
+          <el-form-item label="简历文本"><el-input v-model="form.resumeText" type="textarea" :rows="5" /></el-form-item>
+          <el-form-item label="简历 PDF">
+            <label class="file-pick">
+              <input type="file" accept=".pdf" @change="onResume" />
+              <span class="file-btn">选择 PDF</span>
+              <span class="file-name">{{ resumeFile?.name || "未选择文件" }}</span>
+            </label>
+          </el-form-item>
+          <el-form-item label="仓库地址"><el-input v-model="form.repoUrl" placeholder="https://github.com/owner/repo" /></el-form-item>
+          <el-form-item label="或上传 zip">
+            <label class="file-pick">
+              <input type="file" accept=".zip" @change="onZip" />
+              <span class="file-btn">选择 zip</span>
+              <span class="file-name">{{ zipFile?.name || "未选择文件" }}</span>
+            </label>
+          </el-form-item>
+          <el-button type="primary" :loading="saving" @click="create">保存并开始对照</el-button>
+        </el-form>
+        <p v-if="error" class="err">{{ error }}</p>
+      </div>
+      <div class="card side-card">
+        <h3>我的目标岗位</h3>
+        <p class="muted">对照完成后可以进入模拟面试。</p>
+        <div v-if="!list.length" class="empty">还没有目标岗位。保存左侧内容后会出现在这里。</div>
+        <router-link v-for="item in list" :key="item.id" :to="'/targets/' + item.id" class="target-row">
+          <div>
+            <strong>{{ item.title }}</strong>
+            <div class="muted">{{ modeLabel(item.modelMode) }}</div>
+          </div>
+          <span class="tag">{{ statusLabel(item.status) }}</span>
+        </router-link>
       </div>
     </div>
   </div>
@@ -83,6 +106,23 @@ onMounted(load);
 </script>
 
 <style scoped>
-.row { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
-.err { color: #a33; }
+.home-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.8fr);
+  gap: 16px;
+  align-items: start;
+}
+.side-card h3 { margin-bottom: 6px; }
+.target-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.target-row:hover strong { color: var(--accent); }
+@media (max-width: 900px) {
+  .home-grid { grid-template-columns: 1fr; }
+}
 </style>
