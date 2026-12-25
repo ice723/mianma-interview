@@ -21,6 +21,11 @@ public class InterviewSession {
     private java.math.BigDecimal totalScore;
     private String grade;
     private String errorMessage;
+    private String interviewType;
+    private String difficulty;
+    private Integer maxTurns;
+    private Integer useRepo;
+    private String settingsJson;
     private java.time.LocalDateTime createdAt;
     private java.time.LocalDateTime updatedAt;
 
@@ -48,6 +53,16 @@ public class InterviewSession {
     public void setGrade(String grade) { this.grade = grade; }
     public String getErrorMessage() { return errorMessage; }
     public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }
+    public String getInterviewType() { return interviewType; }
+    public void setInterviewType(String interviewType) { this.interviewType = interviewType; }
+    public String getDifficulty() { return difficulty; }
+    public void setDifficulty(String difficulty) { this.difficulty = difficulty; }
+    public Integer getMaxTurns() { return maxTurns; }
+    public void setMaxTurns(Integer maxTurns) { this.maxTurns = maxTurns; }
+    public Integer getUseRepo() { return useRepo; }
+    public void setUseRepo(Integer useRepo) { this.useRepo = useRepo; }
+    public String getSettingsJson() { return settingsJson; }
+    public void setSettingsJson(String settingsJson) { this.settingsJson = settingsJson; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }

@@ -99,12 +99,17 @@ def _execute(thread_id: str, payload: Dict[str, Any] | None, resume: Dict[str, A
             init = {
                 "thread_id": thread_id,
                 "session_id": payload["sessionId"],
-                "repo_root": payload["repoRoot"],
+                "repo_root": payload.get("repoRoot") or "",
                 "jd_text": payload.get("jdText") or "",
                 "resume_text": payload.get("resumeText") or "",
                 "gaps": payload.get("gaps") or [],
                 "weak_points": payload.get("weakPoints") or [],
                 "force_bad_cite": bool(payload.get("forceBadCite")),
+                "interview_type": payload.get("interviewType") or "",
+                "difficulty": payload.get("difficulty") or "INTERN",
+                "max_topics": payload.get("maxTopics") or 0,
+                "max_turns": payload.get("maxTurns") or 0,
+                "use_repo": bool(payload.get("useRepo")),
             }
             graph.invoke(init, config)
         snap = snapshot(thread_id)

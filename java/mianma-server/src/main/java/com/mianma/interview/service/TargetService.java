@@ -1,10 +1,12 @@
 package com.mianma.interview.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mianma.common.security.LoginUser;
 import com.mianma.interview.client.AgentClient;
 import com.mianma.interview.entity.*;
+import com.mianma.interview.entity.ResumeLibrary;
 import com.mianma.interview.mapper.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
@@ -28,6 +30,8 @@ public class TargetService {
     private final AccessService accessService;
     private final AgentClient agentClient;
     private final PdfTextExtractor pdfTextExtractor;
+    private final ResumeTextExtractor resumeTextExtractor;
+    private final ResumeService resumeService;
     private final RepoParseJob parseJob;
     private final Path dataDir;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -35,7 +39,8 @@ public class TargetService {
     public TargetService(JobTargetMapper targetMapper, ResumeMapper resumeMapper, RepoSourceMapper repoMapper,
                          CodeFileMapper fileMapper, CodeSymbolMapper symbolMapper, JdRequirementMapper requirementMapper,
                          GapItemMapper gapMapper, AccessService accessService, AgentClient agentClient,
-                         PdfTextExtractor pdfTextExtractor, @Lazy RepoParseJob parseJob,
+                         PdfTextExtractor pdfTextExtractor, ResumeTextExtractor resumeTextExtractor,
+                         ResumeService resumeService, @Lazy RepoParseJob parseJob,
                          @Value("${mianma.data-dir}") String dataDir) {
         this.targetMapper = targetMapper;
         this.resumeMapper = resumeMapper;
@@ -47,6 +52,8 @@ public class TargetService {
         this.accessService = accessService;
         this.agentClient = agentClient;
         this.pdfTextExtractor = pdfTextExtractor;
+        this.resumeTextExtractor = resumeTextExtractor;
+        this.resumeService = resumeService;
         this.parseJob = parseJob;
         this.dataDir = Path.of(dataDir);
     }
@@ -67,11 +74,17 @@ public class TargetService {
         map.put("resume", resume);
         map.put("repo", repo);
         map.put("gaps", gaps);
+        map.put("resumeAnalysis", resume == null ? null : readJson(resume.getAnalysisJson()));
         return map;
     }
 
     public JobTarget create(LoginUser user, String title, String jdText, String resumeText,
                             MultipartFile resumeFile, String repoUrl, MultipartFile repoZip) {
+        return create(user, title, jdText, resumeText, resumeFile, repoUrl, repoZip, null);
+    }
+
+    public JobTarget create(LoginUser user, String title, String jdText, String resumeText,
+                            MultipartFile resumeFile, String repoUrl, MultipartFile repoZip, Long resumeId) {
         if (title == null || title.isBlank()) {
             throw new IllegalArgumentException("请填写岗位名称");
         }
@@ -80,18 +93,20 @@ public class TargetService {
         }
         String resume = resumeText == null ? "" : resumeText.trim();
         String resumeName = null;
-        if ((resume.isBlank()) && resumeFile != null && !resumeFile.isEmpty()) {
-            resume = pdfTextExtractor.extract(resumeFile);
+        if (resume.isBlank() && resumeId != null) {
+            ResumeLibrary saved = resumeService.require(user.getId(), resumeId);
+            resume = saved.getContentText();
+            resumeName = saved.getFileName();
+        }
+        if (resume.isBlank() && resumeFile != null && !resumeFile.isEmpty()) {
+            resume = resumeTextExtractor.extract(resumeFile);
             resumeName = resumeFile.getOriginalFilename();
         }
         if (resume.isBlank()) {
-            throw new IllegalArgumentException("请粘贴简历或上传 PDF");
+            throw new IllegalArgumentException("请粘贴简历、选择已保存简历，或上传 PDF / DOCX");
         }
         boolean hasUrl = repoUrl != null && !repoUrl.isBlank();
         boolean hasZip = repoZip != null && !repoZip.isEmpty();
-        if (!hasUrl && !hasZip) {
-            throw new IllegalArgumentException("请填写公开仓库地址或上传 zip");
-        }
         if (hasUrl) {
             RepoUrlGuard.check(repoUrl);
         }
@@ -113,17 +128,19 @@ public class TargetService {
         resumeRow.setCreatedAt(LocalDateTime.now());
         resumeMapper.insert(resumeRow);
 
-        RepoSource repo = new RepoSource();
-        repo.setUserId(user.getId());
-        repo.setJobTargetId(target.getId());
-        repo.setRepoUrl(hasUrl ? repoUrl.trim() : null);
-        repo.setStatus("PENDING");
-        repo.setFileCount(0);
-        repo.setCreatedAt(LocalDateTime.now());
-        if (hasZip) {
-            repo.setZipPath(saveZip(user.getId(), target.getId(), repoZip).toString());
+        if (hasUrl || hasZip) {
+            RepoSource repo = new RepoSource();
+            repo.setUserId(user.getId());
+            repo.setJobTargetId(target.getId());
+            repo.setRepoUrl(hasUrl ? repoUrl.trim() : null);
+            repo.setStatus("PENDING");
+            repo.setFileCount(0);
+            repo.setCreatedAt(LocalDateTime.now());
+            if (hasZip) {
+                repo.setZipPath(saveZip(user.getId(), target.getId(), repoZip).toString());
+            }
+            repoMapper.insert(repo);
         }
-        repoMapper.insert(repo);
         parseJob.run(target.getId());
         return target;
     }
@@ -133,33 +150,62 @@ public class TargetService {
         RepoSource repo = repoMapper.selectOne(new LambdaQueryWrapper<RepoSource>().eq(RepoSource::getJobTargetId, targetId));
         Resume resume = resumeMapper.selectOne(new LambdaQueryWrapper<Resume>().eq(Resume::getJobTargetId, targetId));
         try {
-            repo.setStatus("PARSING");
-            repoMapper.updateById(repo);
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("repoId", repo.getId());
-            payload.put("repoUrl", repo.getRepoUrl());
-            payload.put("zipPath", repo.getZipPath());
-            Map<String, Object> parsed = agentClient.parseRepo(payload);
-            saveIndex(repo, parsed);
+            Map<String, Object> parsed = Map.of();
             Map<String, Object> analyzeReq = new LinkedHashMap<>();
             analyzeReq.put("jdText", target.getJdText());
             analyzeReq.put("resumeText", resume.getContentText());
-            analyzeReq.put("repoRoot", repo.getLocalRoot());
-            analyzeReq.put("files", parsed.get("files"));
-            analyzeReq.put("symbols", parsed.get("symbols"));
+            if (repo != null) {
+                repo.setStatus("PARSING");
+                repoMapper.updateById(repo);
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("repoId", repo.getId());
+                payload.put("repoUrl", repo.getRepoUrl());
+                payload.put("zipPath", repo.getZipPath());
+                parsed = agentClient.parseRepo(payload);
+                saveIndex(repo, parsed);
+                analyzeReq.put("repoRoot", repo.getLocalRoot());
+                analyzeReq.put("files", parsed.get("files"));
+                analyzeReq.put("symbols", parsed.get("symbols"));
+            }
             Map<String, Object> analyzed = agentClient.analyze(analyzeReq);
             saveGaps(target.getId(), analyzed);
+            saveResumeAnalysis(resume, analyzed);
             target.setStatus("READY");
-            target.setModelMode(String.valueOf(analyzed.getOrDefault("modelMode", parsed.get("modelMode"))));
-            target.setErrorMessage(parseWarning(parsed));
+            target.setModelMode(String.valueOf(analyzed.getOrDefault("modelMode", parsed.getOrDefault("modelMode", "mock"))));
+            target.setErrorMessage(repo == null ? null : parseWarning(parsed));
             targetMapper.updateById(target);
         } catch (Exception ex) {
             target.setStatus("FAILED");
             target.setErrorMessage(ex.getMessage());
             targetMapper.updateById(target);
-            repo.setStatus("FAILED");
-            repo.setErrorMessage(ex.getMessage());
-            repoMapper.updateById(repo);
+            if (repo != null) {
+                repo.setStatus("FAILED");
+                repo.setErrorMessage(ex.getMessage());
+                repoMapper.updateById(repo);
+            }
+        }
+    }
+
+    private void saveResumeAnalysis(Resume resume, Map<String, Object> analyzed) {
+        Object profile = analyzed.get("resumeProfile");
+        if (profile == null) {
+            return;
+        }
+        try {
+            resume.setAnalysisJson(objectMapper.writeValueAsString(profile));
+            resumeMapper.updateById(resume);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private Object readJson(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(text, new TypeReference<Object>() {});
+        } catch (Exception ex) {
+            return text;
         }
     }
 

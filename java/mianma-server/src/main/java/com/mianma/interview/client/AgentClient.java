@@ -74,6 +74,16 @@ public class AgentClient {
                 () -> post("/internal/interviews/" + threadId + "/resume", payload));
     }
 
+    public Map<String, Object> analyzeResume(Map<String, Object> payload) {
+        return write(() -> feign.analyzeResume(internalToken, TraceContext.getOrCreate(), payload),
+                () -> post("/internal/resumes/analyze", payload));
+    }
+
+    public Map<String, Object> practiceWeak(Map<String, Object> payload) {
+        return write(() -> feign.practiceWeak(internalToken, TraceContext.getOrCreate(), payload),
+                () -> post("/internal/weak-points/practice", payload));
+    }
+
     public Map<String, Object> getInterview(String threadId) {
         return guard.read(() -> {
             try {

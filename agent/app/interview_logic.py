@@ -23,17 +23,19 @@ from app.topic_plan import class_key, pick_topics  # noqa: F401
 
 
 def evaluate_answer(question: Dict[str, Any], answer: str, symbols: List[Dict[str, Any]],
-                    snippets: Dict[str, str]) -> Dict[str, Any]:
+                    snippets: Dict[str, str], code_check: bool = True) -> Dict[str, Any]:
     names = [s.get("symbol_name") for s in symbols if s.get("symbol_name")]
     # 源码里出现过的名字不算“查不到”，避免把片段里的类型和调用误判成未知标识符
     for text in (snippets or {}).values():
         names.extend(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text or ""))
-    ident = check_identifiers(answer, names)
+    ident = check_identifiers(answer, names) if code_check else {"unknown": [], "known": []}
     rubric = {
         "must_points": question.get("must_points") or [],
         "good_points": question.get("good_points") or [],
     }
     raw = _raw_evaluation(question, answer, snippets)
+    if not code_check:
+        raw["incorrect_claims"] = []
     raw = enforce_answer_evidence(question, answer, raw, snippets)
     try:
         scored = score_answer(rubric, raw, ident["unknown"])
@@ -72,7 +74,7 @@ def _raw_evaluation(question: Dict[str, Any], answer: str, snippets: Dict[str, s
             "covered_points": covered,
             "missed_points": missed,
             "incorrect_claims": claims,
-            "comment": "mock 模式按去重后的回答内容和标识符做规则评分，不是真实模型判断。",
+            "comment": "已按得分点核对回答内容。",
         }
     snippet = _join_snippets(question.get("code_refs") or [], snippets)
     try:

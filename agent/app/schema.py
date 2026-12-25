@@ -50,4 +50,10 @@ def check_jd(payload: Dict[str, Any]) -> None:
     require_list(payload, "requirements")
 
 
+def check_resume_profile(payload: Dict[str, Any]) -> None:
+    require_keys(payload, ("skills", "projects"))
+    require_list(payload, "skills")
+    require_list(payload, "projects")
+
+
 Checker = Callable[[Dict[str, Any]], None]

@@ -46,6 +46,21 @@ FOLLOWUP_SYSTEM = (
     "只返回 JSON：{\"need_followup\":true/false,\"question\":\"...\",\"reason\":\"...\"}"
 )
 
+RESUME_SYSTEM = (
+    "你是求职辅导老师。根据简历整理结构化画像。"
+    "只返回 JSON：{\"summary\":\"...\",\"skills\":[\"...\"],\"projects\":[\"...\"],"
+    "\"experiences\":[\"...\"],\"education\":[\"...\"]}"
+    "不要编造简历里没有的经历。每条不超过 80 字。"
+)
+
+REGULAR_QUESTION_SYSTEM = (
+    "你是模拟面试官。根据面试阶段、难度、JD 和简历出一道文字题。"
+    "不要引用仓库代码，不要编造候选人没写过的项目。"
+    "题目不超过 120 字。同时给出 2 到 3 条得分点和一段参考回答。"
+    "只返回 JSON：{\"question\":\"...\",\"must_points\":[\"...\"],\"good_points\":[\"...\"],"
+    "\"reference_answer\":\"...\"}"
+)
+
 EVAL_SYSTEM = (
     "你是技术面试官。对照预先写好的得分点和题目引用的代码，评这一次回答。"
     "covered_points / missed_points 必须来自给定得分点原文。"

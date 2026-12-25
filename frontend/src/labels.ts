@@ -9,6 +9,7 @@ export function statusLabel(status: string | null | undefined) {
     SCORING: "正在评分",
     FINISHED: "已完成",
     RUNNING: "进行中",
+    PAUSED: "已暂停",
   };
   if (!status) return "";
   return map[status] || status;
@@ -16,9 +17,9 @@ export function statusLabel(status: string | null | undefined) {
 
 export function modeLabel(mode: string | null | undefined) {
   if (!mode) return "尚未完成";
-  if (mode === "mock") return "模拟规则";
-  if (mode === "openai") return "真实模型";
-  return mode;
+  if (mode === "openai") return "智能分析";
+  if (!mode || mode === "mock") return "";
+  return "";
 }
 
 export function evidenceLine(item: any) {
@@ -45,6 +46,19 @@ export function parseEvidence(raw: any): { items: any[]; compare: any[] } {
     };
   }
   return { items: [], compare: [] };
+}
+
+export function typeLabel(value: string | null | undefined) {
+  return ({
+    COMPREHENSIVE: "综合",
+    TECH: "技术",
+    PROJECT: "项目深挖",
+    HR: "HR",
+  } as any)[value || ""] || value || "综合";
+}
+
+export function difficultyLabel(value: string | null | undefined) {
+  return ({ INTERN: "实习", CAMPUS: "校招" } as any)[value || ""] || value || "实习";
 }
 
 export function asList(value: any): any[] {

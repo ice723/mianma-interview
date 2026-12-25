@@ -6,12 +6,21 @@
       <div class="meta-row">
         <span class="chip">状态：{{ statusLabel(view.session.status) }}</span>
         <span class="chip">第 {{ view.session.currentTurn }} 轮</span>
-        <span class="chip">模式：{{ modeLabel(view.session.modelMode) }}</span>
+        <span class="chip">{{ typeLabel(view.session.interviewType) }}</span>
+        <span class="chip">{{ difficultyLabel(view.session.difficulty) }}</span>
       </div>
-      <p v-if="view.session.modelMode === 'mock'" class="mock-inline">本场是模拟规则结果，题目和追问由规则生成。</p>
       <p v-if="view.session.status === 'FAILED'" class="err">{{ view.session.errorMessage || "本场面试已中断" }}</p>
+      <div class="ctrl-row" v-if="view.session.status === 'WAITING_ANSWER' || view.session.status === 'PAUSED'">
+        <el-button v-if="view.session.status === 'WAITING_ANSWER'" @click="pause">暂停</el-button>
+        <el-button v-if="view.session.status === 'PAUSED'" type="primary" @click="resume">继续面试</el-button>
+        <el-button v-if="view.session.status === 'WAITING_ANSWER'" @click="skip">跳过本题</el-button>
+        <el-button v-if="view.session.status === 'WAITING_ANSWER'" type="danger" plain @click="finishEarly">提前结束并生成报告</el-button>
+      </div>
     </div>
-    <div class="interview-grid" v-if="view.question">
+    <div class="card" v-if="view.session.status === 'PAUSED'">
+      <p>面试已暂停。当前题目会保留，点“继续面试”后可以接着作答。</p>
+    </div>
+    <div class="interview-grid" v-if="view.question && view.session.status !== 'PAUSED'">
       <div class="card question-card">
         <div class="topic-row">
           <span class="muted">{{ view.question.topic }}</span>
@@ -21,7 +30,7 @@
           <li v-for="(line, idx) in contextLines" :key="'ctx' + idx">{{ line }}</li>
         </ul>
         <h3>{{ view.question.questionText }}</h3>
-        <div v-if="refs.length" class="refs">
+        <div v-if="refs.length">
           <div class="muted">对照位置：</div>
           <ul>
             <li v-for="(item, idx) in refs" :key="idx">{{ evidenceLine(item) }}</li>
@@ -46,7 +55,7 @@
         <div>回答：{{ item.answerText }}</div>
       </div>
     </div>
-    <div class="card waiting" v-else-if="!view.question && view.session.status !== 'FAILED'">
+    <div class="card waiting" v-else-if="!view.question && view.session.status !== 'FAILED' && view.session.status !== 'PAUSED'">
       <p>正在出题或评分，请稍候。中途退出后回到本页即可继续。</p>
     </div>
   </div>
@@ -57,7 +66,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import http from "../api/http";
 import { useAuthStore } from "../stores/auth";
-import { evidenceLine, modeLabel, statusLabel } from "../labels";
+import { difficultyLabel, evidenceLine, statusLabel, typeLabel } from "../labels";
 
 const route = useRoute();
 const auth = useAuthStore();
@@ -84,6 +93,7 @@ const CONTEXT_LABELS: Record<string, string> = {
   note: "对照说明",
   review: "上一场没讲清",
   code: "代码位置",
+  stage: "阶段",
 };
 const contextLines = computed(() => {
   const ctx = view.value?.question?.context || {};
@@ -93,19 +103,20 @@ const contextLines = computed(() => {
 async function load() {
   const { data } = await http.get(`/interviews/${route.params.id}`);
   view.value = data.data;
-  auth.pageMode = view.value?.session?.modelMode || "";
+  auth.pageMode = "";
   if (view.value.session.status === "FINISHED") {
     router.replace("/interviews/" + route.params.id + "/report");
   }
 }
 
-async function submit() {
+async function submit(action = "") {
   sending.value = true;
   error.value = "";
   try {
     await http.post(`/interviews/${route.params.id}/answers`, {
       turnNo: view.value.session.currentTurn,
       answerText: answer.value,
+      action,
     });
     answer.value = "";
     await load();
@@ -114,6 +125,17 @@ async function submit() {
   } finally {
     sending.value = false;
   }
+}
+
+async function skip() { await submit("skip"); }
+async function finishEarly() { await submit("finish"); }
+async function pause() {
+  await http.post(`/interviews/${route.params.id}/pause`);
+  await load();
+}
+async function resume() {
+  await http.post(`/interviews/${route.params.id}/continue`);
+  await load();
 }
 
 onMounted(async () => {
@@ -127,12 +149,8 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.topic-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 8px;
-}
+.topic-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.ctrl-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .answered {
   margin: 8px 0;
   padding: 12px 14px;
@@ -151,7 +169,6 @@ onUnmounted(() => {
   font-size: 13px;
   color: #41525c;
 }
-.refs { margin-bottom: 10px; }
 .interview-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.75fr);
@@ -159,11 +176,7 @@ onUnmounted(() => {
   align-items: start;
 }
 .answer-card { position: sticky; top: 84px; }
-.answer-card h3 { margin-bottom: 12px; }
-.snippet {
-  max-height: 420px;
-  margin: 0;
-}
+.snippet { max-height: 420px; margin: 0; }
 .answer-actions { margin-top: 12px; }
 @media (max-width: 960px) {
   .interview-grid { grid-template-columns: 1fr; }

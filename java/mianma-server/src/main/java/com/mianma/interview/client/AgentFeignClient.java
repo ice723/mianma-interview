@@ -44,4 +44,14 @@ public interface AgentFeignClient {
     Map<String, Object> getInterview(@PathVariable("threadId") String threadId,
                                      @RequestHeader("X-Internal-Token") String token,
                                      @RequestHeader("X-Trace-Id") String traceId);
+
+    @PostMapping("/internal/resumes/analyze")
+    Map<String, Object> analyzeResume(@RequestHeader("X-Internal-Token") String token,
+                                      @RequestHeader("X-Trace-Id") String traceId,
+                                      @RequestBody Map<String, Object> payload);
+
+    @PostMapping("/internal/weak-points/practice")
+    Map<String, Object> practiceWeak(@RequestHeader("X-Internal-Token") String token,
+                                     @RequestHeader("X-Trace-Id") String traceId,
+                                     @RequestBody Map<String, Object> payload);
 }

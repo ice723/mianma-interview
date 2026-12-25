@@ -17,6 +17,9 @@ public class WeakPoint {
     private Integer missCount;
     private String status;
     private java.time.LocalDateTime lastSeenAt;
+    private Long jobTargetId;
+    private Integer practiceCount;
+    private java.math.BigDecimal lastPracticeScore;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -36,4 +39,10 @@ public class WeakPoint {
     public void setStatus(String status) { this.status = status; }
     public LocalDateTime getLastSeenAt() { return lastSeenAt; }
     public void setLastSeenAt(LocalDateTime lastSeenAt) { this.lastSeenAt = lastSeenAt; }
+    public Long getJobTargetId() { return jobTargetId; }
+    public void setJobTargetId(Long jobTargetId) { this.jobTargetId = jobTargetId; }
+    public Integer getPracticeCount() { return practiceCount; }
+    public void setPracticeCount(Integer practiceCount) { this.practiceCount = practiceCount; }
+    public java.math.BigDecimal getLastPracticeScore() { return lastPracticeScore; }
+    public void setLastPracticeScore(java.math.BigDecimal lastPracticeScore) { this.lastPracticeScore = lastPracticeScore; }
 }

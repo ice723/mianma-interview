@@ -28,7 +28,19 @@ CREATE TABLE IF NOT EXISTS resume (
     job_target_id BIGINT NOT NULL,
     content_text CLOB NOT NULL,
     file_name VARCHAR(255),
+    title VARCHAR(200),
+    analysis_json CLOB,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS resume_library (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    user_id BIGINT NOT NULL,
+    title VARCHAR(200) NOT NULL,
+    content_text CLOB NOT NULL,
+    file_name VARCHAR(255),
+    analysis_json CLOB,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS repo_source (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -82,7 +94,7 @@ CREATE TABLE IF NOT EXISTS interview_session (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
     user_id BIGINT NOT NULL,
     job_target_id BIGINT NOT NULL,
-    repo_id BIGINT NOT NULL,
+    repo_id BIGINT,
     thread_id VARCHAR(64) NOT NULL UNIQUE,
     status VARCHAR(32) NOT NULL,
     current_turn INT NOT NULL DEFAULT 0,
@@ -91,6 +103,11 @@ CREATE TABLE IF NOT EXISTS interview_session (
     total_score DECIMAL(4,1),
     grade VARCHAR(32),
     error_message VARCHAR(500),
+    interview_type VARCHAR(32),
+    difficulty VARCHAR(16),
+    max_turns INT,
+    use_repo TINYINT NOT NULL DEFAULT 0,
+    settings_json CLOB,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -105,6 +122,8 @@ CREATE TABLE IF NOT EXISTS interview_question (
     rubric_json CLOB NOT NULL,
     topic VARCHAR(200),
     is_followup TINYINT NOT NULL DEFAULT 0,
+    question_kind VARCHAR(32),
+    stage VARCHAR(32),
     UNIQUE (session_id, turn_no)
 );
 CREATE TABLE IF NOT EXISTS interview_turn (
@@ -126,7 +145,10 @@ CREATE TABLE IF NOT EXISTS answer_evaluation (
     missed_points CLOB,
     incorrect_claims CLOB,
     unknown_identifiers CLOB,
-    comment_text VARCHAR(1000)
+    comment_text VARCHAR(1000),
+    reference_answer VARCHAR(1000),
+    improvement VARCHAR(1000),
+    question_kind VARCHAR(32)
 );
 CREATE TABLE IF NOT EXISTS weak_point (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -137,7 +159,21 @@ CREATE TABLE IF NOT EXISTS weak_point (
     code_ref CLOB,
     miss_count INT NOT NULL DEFAULT 1,
     status VARCHAR(16) NOT NULL,
-    last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    job_target_id BIGINT,
+    practice_count INT NOT NULL DEFAULT 0,
+    last_practice_score DECIMAL(4,1)
+);
+CREATE TABLE IF NOT EXISTS weak_practice (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    user_id BIGINT NOT NULL,
+    weak_point_id BIGINT NOT NULL,
+    answer_text CLOB NOT NULL,
+    score DECIMAL(4,1),
+    grade VARCHAR(32),
+    mastered TINYINT NOT NULL DEFAULT 0,
+    comment_text VARCHAR(1000),
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS run_trace (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,

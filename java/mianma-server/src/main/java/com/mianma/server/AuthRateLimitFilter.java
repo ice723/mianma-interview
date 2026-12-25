@@ -104,6 +104,12 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
         if (path.startsWith("/api/targets/") && path.endsWith("/interviews")) {
             return true;
         }
+        if ("/api/resumes".equals(path) || path.startsWith("/api/resumes/")) {
+            return true;
+        }
+        if (path.startsWith("/api/weak-points/") && path.endsWith("/practice")) {
+            return true;
+        }
         return path.startsWith("/api/interviews/") && path.endsWith("/answers");
     }
 

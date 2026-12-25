@@ -3,12 +3,12 @@
     <section class="login-hero">
       <div class="hero-mark">码</div>
       <p class="page-kicker">MIANMA INTERVIEW</p>
-      <h1>对照代码的模拟面试</h1>
-      <p class="hero-copy">对照岗位要求、简历和自己的项目代码，再做模拟面试。没有配置模型 Key 时会进入 mock 模式。</p>
+      <h1>把简历、岗位和项目讲清楚</h1>
+      <p class="hero-copy">先整理简历和岗位匹配，再按类型和难度做模拟面试。关联公开仓库时，只在项目深挖里对照真实代码。</p>
       <ul class="hero-points">
-        <li>先看 JD、简历和仓库是否对得上</li>
-        <li>围绕真实代码提问、追问和复盘</li>
-        <li>薄弱点留给下一场优先练习</li>
+        <li>简历可保存复用，并给出画像、匹配和优化建议</li>
+        <li>自我介绍、技术、项目和 HR 题都可以练，支持追问</li>
+        <li>报告有分维度评分，薄弱点可以单独再练</li>
       </ul>
     </section>
     <div class="card login-card">

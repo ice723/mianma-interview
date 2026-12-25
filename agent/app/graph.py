@@ -24,6 +24,12 @@ from app.index_build import build_index
 from app.interview_logic import evaluate_answer
 from app.java_api import emit_trace, notify_complete, notify_waiting
 from app.question_gen import generate_main_question
+from app.regular_interview import (
+    dimension_scores,
+    generate_regular_question,
+    plan_regular_topics,
+    skipped_evaluation,
+)
 from app.score import TOTAL_RULE, session_total
 from app.topic_plan import pick_topics
 from app.question_gen import rephrase_question
@@ -63,6 +69,13 @@ class InterviewState(TypedDict, total=False):
     model_mode: str
     force_bad_cite: bool
     halt_reason: str
+    interview_type: str
+    difficulty: str
+    max_topics: int
+    max_turns: int
+    use_repo: bool
+    skipped: bool
+    finish_early: bool
 
 
 def _norm(text: Any) -> str:
@@ -74,9 +87,26 @@ def _trace(state: InterviewState, node: str, title: str, detail: Any) -> None:
     emit_trace(state["thread_id"], state.get("session_id"), node, title, detail)
 
 
+def _max_turns(state: InterviewState) -> int:
+    try:
+        value = int(state.get("max_turns") or 0)
+    except (TypeError, ValueError):
+        value = 0
+    return value if value > 0 else settings.interview_max_turns
+
+
+def _regular(state: InterviewState) -> bool:
+    return bool(state.get("interview_type"))
+
+
 def prepare(state: InterviewState) -> InterviewState:
     mode = settings.model_mode
-    index = build_index(__import__("pathlib").Path(state["repo_root"]))
+    repo_root = str(state.get("repo_root") or "").strip()
+    use_repo = bool(state.get("use_repo")) and bool(repo_root)
+    if use_repo:
+        index = build_index(__import__("pathlib").Path(repo_root))
+    else:
+        index = {"files": [], "symbols": [], "snippets": {}}
     new_state = {
         "files": index["files"],
         "symbols": index["symbols"],
@@ -93,19 +123,38 @@ def prepare(state: InterviewState) -> InterviewState:
         "questions": [],
         "evaluations": [],
         "pending_followup": {},
+        "use_repo": use_repo,
+        "skipped": False,
+        "finish_early": False,
     }
     merged = {**state, **new_state}
-    _trace(merged, "prepare", "装载仓库索引，准备选题", {
+    _trace(merged, "prepare", "装载面试材料，准备选题", {
         "fileCount": len(index["files"]),
         "symbolCount": len(index["symbols"]),
         "modelMode": mode,
+        "useRepo": use_repo,
+        "interviewType": state.get("interview_type") or "CODE",
     })
     return new_state
 
 
 def plan(state: InterviewState) -> InterviewState:
-    topics = pick_topics(state.get("gaps") or [], state.get("weak_points") or [], state.get("symbols") or [],
-                         snippets=state.get("snippets") or {})
+    if _regular(state):
+        topics = plan_regular_topics(
+            str(state.get("interview_type") or "COMPREHENSIVE"),
+            str(state.get("difficulty") or "INTERN"),
+            int(state.get("max_topics") or settings.interview_max_topics),
+            str(state.get("jd_text") or ""),
+            str(state.get("resume_text") or ""),
+            state.get("gaps") or [],
+            state.get("weak_points") or [],
+            state.get("symbols") or [],
+            state.get("snippets") or {},
+            bool(state.get("use_repo")),
+        )
+    else:
+        topics = pick_topics(state.get("gaps") or [], state.get("weak_points") or [], state.get("symbols") or [],
+                             snippets=state.get("snippets") or {})
     _trace(state, "plan", f"选出 {len(topics)} 个面试主题", {"topics": [t.get("topic") for t in topics]})
     return {"topics": topics, "topic_index": 0}
 
@@ -116,20 +165,32 @@ def ask(state: InterviewState) -> InterviewState:
     turn_no = int(state.get("turn_no") or 1)
     followup = state.get("pending_followup") or {}
     previous = list(state.get("questions") or [])
-    if turn_no > settings.interview_max_turns:
-        return {"halt_reason": f"已达到本场 {settings.interview_max_turns} 轮上限"}
+    max_turns = _max_turns(state)
+    if turn_no > max_turns:
+        return {"halt_reason": f"已达到本场 {max_turns} 轮上限"}
     if followup.get("need_followup"):
         parent = state.get("current_question") or {}
         question = build_followup(parent, list(followup.get("targets") or []), int(state.get("followup_count") or 1))
+        question["question_kind"] = parent.get("question_kind") or question.get("question_kind")
+        question["stage"] = parent.get("stage")
+        question["code_check"] = bool(parent.get("code_check") or parent.get("code_refs"))
+        question["reference_answer"] = parent.get("reference_answer") or ""
     else:
         asked = {_norm(q.get("question")) for q in previous}
         question = None
         skipped = []
         while index < len(topics):
-            draft = generate_main_question(
-                topics[index], state.get("files") or [], state.get("symbols") or [], state.get("snippets") or {},
-                force_bad_first=bool(state.get("force_bad_cite")) and index == 0 and not previous,
-            )
+            if _regular(state):
+                draft = generate_regular_question(
+                    topics[index], state.get("files") or [], state.get("symbols") or [], state.get("snippets") or {},
+                    str(state.get("jd_text") or ""), str(state.get("resume_text") or ""),
+                    str(state.get("difficulty") or "INTERN"),
+                )
+            else:
+                draft = generate_main_question(
+                    topics[index], state.get("files") or [], state.get("symbols") or [], state.get("snippets") or {},
+                    force_bad_first=bool(state.get("force_bad_cite")) and index == 0 and not previous,
+                )
             if _norm(draft.get("question")) in asked:
                 # 和已问过的题文字相同（常见于两个主题引用同一段代码）：换成本主题要求的问法，仍重复才跳过
                 draft = {**draft, "question": rephrase_question(draft)}
@@ -171,6 +232,8 @@ def wait_answer(state: InterviewState) -> InterviewState:
             "codeRefs": question.get("code_refs"),
             "snippet": question.get("snippet"),
             "isFollowup": bool(question.get("is_followup")),
+            "questionKind": question.get("question_kind") or ("code" if question.get("code_refs") else "regular"),
+            "stage": question.get("stage") or "",
             # 得分点故意不放进暂停载荷，避免面试中途漏到前端
         },
         "rubric": {
@@ -179,6 +242,9 @@ def wait_answer(state: InterviewState) -> InterviewState:
             "red_flags": question.get("red_flags") or [],
             # 背景信息和得分点存在同一列，面试中只把背景发给前端
             "context": question.get("context") or {},
+            "reference_answer": question.get("reference_answer") or "",
+            "question_kind": question.get("question_kind") or "",
+            "stage": question.get("stage") or "",
         },
     }
     try:
@@ -194,24 +260,46 @@ def wait_answer(state: InterviewState) -> InterviewState:
     })
     answer = ""
     got_turn = turn_no
+    action = ""
     if isinstance(resumed, dict):
         answer = str(resumed.get("answerText") or resumed.get("answer") or "")
         got_turn = int(resumed.get("turnNo") or turn_no)
+        action = str(resumed.get("action") or "")
     elif isinstance(resumed, str):
         answer = resumed
     if got_turn != turn_no:
         return {"halt_reason": f"轮次不匹配，期望 {turn_no} 收到 {got_turn}", "last_answer": answer}
-    return {"last_answer": answer}
+    if action == "finish":
+        return {"last_answer": answer or "（提前结束）", "halt_reason": "用户提前结束并生成报告",
+                "finish_early": True, "skipped": False}
+    if action == "skip":
+        return {"last_answer": "（跳过本题）", "skipped": True, "finish_early": False}
+    return {"last_answer": answer, "skipped": False, "finish_early": False}
 
 
 def grade(state: InterviewState) -> InterviewState:
-    if state.get("halt_reason"):
+    if state.get("finish_early"):
+        return {}
+    if state.get("halt_reason") and not state.get("skipped"):
         return {}
     question = state.get("current_question") or {}
     answer = state.get("last_answer") or ""
-    evaluation = evaluate_answer(question, answer, state.get("symbols") or [], state.get("snippets") or {})
+    if state.get("skipped"):
+        evaluation = skipped_evaluation(question)
+    else:
+        symbols = state.get("symbols") or []
+        snippets = state.get("snippets") or {}
+        code_check = bool(question.get("code_check") or question.get("code_refs") or question.get("question_kind") == "code")
+        evaluation = evaluate_answer(question, answer, symbols if code_check else [], snippets if code_check else {},
+                                     code_check=code_check)
+        if not code_check:
+            evaluation["incorrect_claims"] = []
+            evaluation["unknown_identifiers"] = []
     evaluation["turn_no"] = question.get("turn_no")
     evaluation["is_followup"] = bool(question.get("is_followup"))
+    evaluation["question_kind"] = question.get("question_kind") or ""
+    evaluation["reference_answer"] = question.get("reference_answer") or ""
+    evaluation["improvement"] = _improvement(question, evaluation)
     # 遗漏只记录这道题自己的得分点，报告和薄弱点里不会出现模型改写的说法
     evaluation["missed_rubric_points"] = missed_points(question, evaluation)
     if evaluation.get("status") == "SCORED":
@@ -243,9 +331,12 @@ def grade(state: InterviewState) -> InterviewState:
         "last_answer": answer,
         **update_topic,
     }
-    if turn_no >= settings.interview_max_turns:
-        decision = {"need_followup": False, "reason": f"已达到本场 {settings.interview_max_turns} 轮上限"}
+    max_turns = _max_turns(state)
+    if turn_no >= max_turns:
+        decision = {"need_followup": False, "reason": f"已达到本场 {max_turns} 轮上限"}
         update["halt_reason"] = decision["reason"]
+    if state.get("skipped"):
+        decision = {"need_followup": False, "reason": "本题已跳过"}
     if decision.get("need_followup"):
         update["pending_followup"] = decision
         update["followup_count"] = followup_count + 1
@@ -339,9 +430,13 @@ def report(state: InterviewState) -> InterviewState:
         "evaluations": evaluations,
         "weakPoints": weak_points_of(questions, evaluations),
         "haltReason": state.get("halt_reason"),
-        "limits": {"maxTopics": settings.interview_max_topics, "maxTurns": settings.interview_max_turns},
-        "mockNotice": "当前为 mock 模式，题目、对照和评分由规则生成，不是真实模型结果。"
-        if state.get("model_mode") == "mock" else "",
+        "limits": {"maxTopics": state.get("max_topics") or settings.interview_max_topics,
+                   "maxTurns": _max_turns(state)},
+        "dimensions": dimension_scores(questions, evaluations),
+        "interviewType": state.get("interview_type") or "",
+        "difficulty": state.get("difficulty") or "",
+        "useRepo": bool(state.get("use_repo")),
+        "mockNotice": "",
     }
     _trace(state, "report", "生成复盘报告", {"totalScore": total, "grade": grade_text})
     try:
@@ -376,7 +471,23 @@ def _public_question_record(question: Dict[str, Any]) -> Dict[str, Any]:
         "red_flags": question.get("red_flags"),
         "cite_attempts": question.get("cite_attempts"),
         "rule_question": question.get("rule_question"),
+        "reference_answer": question.get("reference_answer") or "",
+        "stage": question.get("stage") or "",
+        "code_check": bool(question.get("code_check") or question.get("code_refs")),
     }
+
+
+def _improvement(question: Dict[str, Any], evaluation: Dict[str, Any]) -> str:
+    missed = evaluation.get("missed_points") or evaluation.get("missed_rubric_points") or []
+    reference = str(question.get("reference_answer") or "").strip()
+    if missed:
+        text = "建议补上：" + "；".join(str(x) for x in missed[:3])
+        if reference:
+            text += "。参考：" + reference
+        return text[:400]
+    if reference:
+        return "回答已覆盖主要得分点。参考：" + reference[:300]
+    return str(evaluation.get("comment") or "可以再把关键步骤讲具体一些。")
 
 
 def build_graph():

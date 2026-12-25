@@ -18,6 +18,9 @@ public class AnswerEvaluation {
     private String incorrectClaims;
     private String unknownIdentifiers;
     private String commentText;
+    private String referenceAnswer;
+    private String improvement;
+    private String questionKind;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -39,4 +42,10 @@ public class AnswerEvaluation {
     public void setUnknownIdentifiers(String unknownIdentifiers) { this.unknownIdentifiers = unknownIdentifiers; }
     public String getCommentText() { return commentText; }
     public void setCommentText(String commentText) { this.commentText = commentText; }
+    public String getReferenceAnswer() { return referenceAnswer; }
+    public void setReferenceAnswer(String referenceAnswer) { this.referenceAnswer = referenceAnswer; }
+    public String getImprovement() { return improvement; }
+    public void setImprovement(String improvement) { this.improvement = improvement; }
+    public String getQuestionKind() { return questionKind; }
+    public void setQuestionKind(String questionKind) { this.questionKind = questionKind; }
 }

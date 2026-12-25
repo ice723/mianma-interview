@@ -17,6 +17,8 @@ public class InterviewQuestion {
     private String rubricJson;
     private String topic;
     private Integer isFollowup;
+    private String questionKind;
+    private String stage;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -38,4 +40,8 @@ public class InterviewQuestion {
     public void setTopic(String topic) { this.topic = topic; }
     public Integer getIsFollowup() { return isFollowup; }
     public void setIsFollowup(Integer isFollowup) { this.isFollowup = isFollowup; }
+    public String getQuestionKind() { return questionKind; }
+    public void setQuestionKind(String questionKind) { this.questionKind = questionKind; }
+    public String getStage() { return stage; }
+    public void setStage(String stage) { this.stage = stage; }
 }

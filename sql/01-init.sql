@@ -42,8 +42,22 @@ CREATE TABLE resume (
     job_target_id BIGINT      NOT NULL,
     content_text MEDIUMTEXT   NOT NULL,
     file_name    VARCHAR(255) NULL,
+    title        VARCHAR(200) NULL,
+    analysis_json JSON        NULL,
     created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY idx_target (job_target_id)
+);
+
+CREATE TABLE resume_library (
+    id            BIGINT PRIMARY KEY AUTO_INCREMENT,
+    user_id       BIGINT       NOT NULL,
+    title         VARCHAR(200) NOT NULL,
+    content_text  MEDIUMTEXT   NOT NULL,
+    file_name     VARCHAR(255) NULL,
+    analysis_json JSON         NULL,
+    created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    KEY idx_user (user_id)
 );
 
 CREATE TABLE repo_source (
@@ -108,7 +122,7 @@ CREATE TABLE interview_session (
     id             BIGINT PRIMARY KEY AUTO_INCREMENT,
     user_id        BIGINT       NOT NULL,
     job_target_id  BIGINT       NOT NULL,
-    repo_id        BIGINT       NOT NULL,
+    repo_id        BIGINT       NULL,
     thread_id      VARCHAR(64)  NOT NULL UNIQUE,
     status         VARCHAR(32)  NOT NULL,
     current_turn   INT          NOT NULL DEFAULT 0,
@@ -117,6 +131,11 @@ CREATE TABLE interview_session (
     total_score    DECIMAL(4,1) NULL,
     grade          VARCHAR(32)  NULL,
     error_message  VARCHAR(500) NULL,
+    interview_type VARCHAR(32)  NULL,
+    difficulty     VARCHAR(16)  NULL,
+    max_turns      INT          NULL,
+    use_repo       TINYINT      NOT NULL DEFAULT 0,
+    settings_json  JSON         NULL,
     created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     KEY idx_user (user_id)
@@ -133,6 +152,8 @@ CREATE TABLE interview_question (
     rubric_json    JSON         NOT NULL,
     topic          VARCHAR(200) NULL,
     is_followup    TINYINT      NOT NULL DEFAULT 0,
+    question_kind  VARCHAR(32)  NULL,
+    stage          VARCHAR(32)  NULL,
     UNIQUE KEY uk_session_turn (session_id, turn_no)
 );
 
@@ -156,7 +177,10 @@ CREATE TABLE answer_evaluation (
     missed_points        JSON         NULL,
     incorrect_claims     JSON         NULL,
     unknown_identifiers  JSON         NULL,
-    comment_text         VARCHAR(1000) NULL
+    comment_text         VARCHAR(1000) NULL,
+    reference_answer     VARCHAR(1000) NULL,
+    improvement          VARCHAR(1000) NULL,
+    question_kind        VARCHAR(32)  NULL
 );
 
 CREATE TABLE weak_point (
@@ -169,7 +193,24 @@ CREATE TABLE weak_point (
     miss_count   INT          NOT NULL DEFAULT 1,
     status       VARCHAR(16)  NOT NULL,
     last_seen_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    job_target_id BIGINT      NULL,
+    practice_count INT        NOT NULL DEFAULT 0,
+    last_practice_score DECIMAL(4,1) NULL,
     KEY idx_user_repo (user_id, repo_id, status)
+);
+
+CREATE TABLE weak_practice (
+    id            BIGINT PRIMARY KEY AUTO_INCREMENT,
+    user_id       BIGINT       NOT NULL,
+    weak_point_id BIGINT       NOT NULL,
+    answer_text   MEDIUMTEXT   NOT NULL,
+    score         DECIMAL(4,1) NULL,
+    grade         VARCHAR(32)  NULL,
+    mastered      TINYINT      NOT NULL DEFAULT 0,
+    comment_text  VARCHAR(1000) NULL,
+    created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_weak (weak_point_id),
+    KEY idx_user (user_id)
 );
 
 CREATE TABLE run_trace (

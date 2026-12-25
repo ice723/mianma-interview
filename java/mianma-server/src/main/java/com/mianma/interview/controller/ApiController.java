@@ -7,7 +7,9 @@ import com.mianma.interview.entity.InterviewSession;
 import com.mianma.interview.entity.JobTarget;
 import com.mianma.interview.entity.RunTrace;
 import com.mianma.interview.service.InterviewService;
+import com.mianma.interview.service.ResumeService;
 import com.mianma.interview.service.TargetService;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
@@ -24,12 +26,15 @@ import java.util.concurrent.Executors;
 public class ApiController {
     private final TargetService targetService;
     private final InterviewService interviewService;
+    private final ResumeService resumeService;
     private final AgentClient agentClient;
     private final ExecutorService ssePool = Executors.newCachedThreadPool();
 
-    public ApiController(TargetService targetService, InterviewService interviewService, AgentClient agentClient) {
+    public ApiController(TargetService targetService, InterviewService interviewService,
+                         ResumeService resumeService, AgentClient agentClient) {
         this.targetService = targetService;
         this.interviewService = interviewService;
+        this.resumeService = resumeService;
         this.agentClient = agentClient;
     }
 
@@ -59,8 +64,9 @@ public class ApiController {
                                          @RequestParam(required = false) String resumeText,
                                          @RequestParam(required = false) MultipartFile resumeFile,
                                          @RequestParam(required = false) String repoUrl,
-                                         @RequestParam(required = false) MultipartFile repoZip) {
-        return ApiResponse.ok(targetService.create(current(request), title, jdText, resumeText, resumeFile, repoUrl, repoZip));
+                                         @RequestParam(required = false) MultipartFile repoZip,
+                                         @RequestParam(required = false) Long resumeId) {
+        return ApiResponse.ok(targetService.create(current(request), title, jdText, resumeText, resumeFile, repoUrl, repoZip, resumeId));
     }
 
     @GetMapping("/api/targets/{id}")
@@ -74,8 +80,9 @@ public class ApiController {
     }
 
     @PostMapping("/api/targets/{id}/interviews")
-    public ApiResponse<InterviewSession> start(HttpServletRequest request, @PathVariable Long id) {
-        return ApiResponse.ok(interviewService.start(current(request), id));
+    public ApiResponse<InterviewSession> start(HttpServletRequest request, @PathVariable Long id,
+                                               @RequestBody(required = false) Map<String, Object> body) {
+        return ApiResponse.ok(interviewService.start(current(request), id, body == null ? Map.of() : body));
     }
 
     @GetMapping("/api/interviews/{id}")
@@ -88,7 +95,76 @@ public class ApiController {
                                                    @RequestBody Map<String, Object> body) {
         Integer turnNo = body.get("turnNo") == null ? null : Integer.valueOf(String.valueOf(body.get("turnNo")));
         String answer = body.get("answerText") == null ? "" : String.valueOf(body.get("answerText"));
-        return ApiResponse.ok(interviewService.submit(current(request), id, turnNo, answer));
+        String action = body.get("action") == null ? "" : String.valueOf(body.get("action"));
+        return ApiResponse.ok(interviewService.submit(current(request), id, turnNo, answer, action));
+    }
+
+    @PostMapping("/api/interviews/{id}/pause")
+    public ApiResponse<?> pause(HttpServletRequest request, @PathVariable Long id) {
+        return ApiResponse.ok(interviewService.pause(current(request).getId(), id));
+    }
+
+    @PostMapping("/api/interviews/{id}/continue")
+    public ApiResponse<?> resumePaused(HttpServletRequest request, @PathVariable Long id) {
+        return ApiResponse.ok(interviewService.resumePaused(current(request).getId(), id));
+    }
+
+    @GetMapping("/api/interviews")
+    public ApiResponse<?> history(HttpServletRequest request,
+                                  @RequestParam(required = false) Long targetId,
+                                  @RequestParam(required = false) String status,
+                                  @RequestParam(required = false) String interviewType) {
+        return ApiResponse.ok(interviewService.history(current(request).getId(), targetId, status, interviewType));
+    }
+
+    @GetMapping("/api/interviews/{id}/replay")
+    public ApiResponse<?> replay(HttpServletRequest request, @PathVariable Long id) {
+        return ApiResponse.ok(interviewService.replay(current(request).getId(), id));
+    }
+
+    @GetMapping("/api/interviews/{id}/export")
+    public void export(HttpServletRequest request, HttpServletResponse response, @PathVariable Long id) throws Exception {
+        String markdown = interviewService.exportMarkdown(current(request).getId(), id);
+        response.setContentType("text/markdown;charset=UTF-8");
+        response.setHeader("Content-Disposition", "attachment; filename=interview-" + id + ".md");
+        response.getWriter().write(markdown);
+    }
+
+    @GetMapping("/api/resumes")
+    public ApiResponse<?> resumes(HttpServletRequest request) {
+        return ApiResponse.ok(resumeService.list(current(request).getId()));
+    }
+
+    @PostMapping("/api/resumes")
+    public ApiResponse<?> saveResume(HttpServletRequest request,
+                                     @RequestParam(required = false) String title,
+                                     @RequestParam(required = false) String resumeText,
+                                     @RequestParam(required = false) String jdText,
+                                     @RequestParam(required = false) MultipartFile resumeFile) {
+        return ApiResponse.ok(resumeService.save(current(request), title, resumeText, resumeFile, jdText));
+    }
+
+    @GetMapping("/api/resumes/{id}")
+    public ApiResponse<?> resumeDetail(HttpServletRequest request, @PathVariable Long id) {
+        return ApiResponse.ok(resumeService.detail(current(request).getId(), id));
+    }
+
+    @PostMapping("/api/resumes/{id}/analyze")
+    public ApiResponse<?> reanalyze(HttpServletRequest request, @PathVariable Long id,
+                                    @RequestParam(required = false) String jdText) {
+        return ApiResponse.ok(resumeService.reanalyze(current(request).getId(), id, jdText));
+    }
+
+    @PostMapping("/api/weak-points/{id}/practice")
+    public ApiResponse<?> practice(HttpServletRequest request, @PathVariable Long id,
+                                   @RequestBody Map<String, Object> body) {
+        String answer = body.get("answerText") == null ? "" : String.valueOf(body.get("answerText"));
+        return ApiResponse.ok(interviewService.practice(current(request), id, answer));
+    }
+
+    @GetMapping("/api/weak-points/{id}/practices")
+    public ApiResponse<?> practices(HttpServletRequest request, @PathVariable Long id) {
+        return ApiResponse.ok(interviewService.practices(current(request).getId(), id));
     }
 
     @GetMapping("/api/weak-points")
