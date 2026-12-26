@@ -69,9 +69,9 @@ const error = ref("");
 const resumeFile = ref<File | null>(null);
 const zipFile = ref<File | null>(null);
 const form = reactive({
-  title: "AI 应用开发实习",
-  jdText: "熟悉 Java 和 Spring Boot。了解权限设计和接口调用。有 Python 服务协作经验更好。了解 SSE 或流式输出。",
-  resumeText: "做过智企知识库项目，使用 Spring Boot、JWT 登录、权限隔离，并用 Python 做检索服务。",
+  title: "",
+  jdText: "",
+  resumeText: "",
   resumeId: undefined as number | undefined,
   repoUrl: "",
 });

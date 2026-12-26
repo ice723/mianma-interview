@@ -56,4 +56,9 @@ def check_resume_profile(payload: Dict[str, Any]) -> None:
     require_list(payload, "projects")
 
 
+def check_resume_match(payload: Dict[str, Any]) -> None:
+    require_keys(payload, ("items",))
+    require_list(payload, "items")
+
+
 Checker = Callable[[Dict[str, Any]], None]

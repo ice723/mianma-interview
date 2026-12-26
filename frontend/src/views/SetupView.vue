@@ -23,12 +23,12 @@
             <el-radio-button label="CAMPUS">校招</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="题目数量 / 轮数">
+        <el-form-item :label="'轮数上限（含追问） · ' + form.maxTurns + ' 轮'">
           <el-slider v-model="form.maxTurns" :min="4" :max="12" :step="1" show-stops />
         </el-form-item>
         <el-form-item label="是否关联代码仓库">
-          <el-switch v-model="form.useRepo" :disabled="!hasRepo" />
-          <p class="muted">{{ hasRepo ? "打开后，只在项目深挖环节插入少量对照代码的题。" : "这个目标没有关联仓库，将按 JD 和简历走常规面试。" }}</p>
+          <el-switch :model-value="form.interviewType !== 'HR' && form.useRepo" @update:model-value="form.useRepo = Boolean($event)" :disabled="!hasRepo || form.interviewType === 'HR'" />
+          <p class="muted">{{ form.interviewType === "HR" ? "HR 面试不出代码题。" : hasRepo ? "打开后，只在项目深挖环节插入少量对照代码的题。" : "这个目标没有关联仓库，将按 JD 和简历走常规面试。" }}</p>
         </el-form-item>
         <el-button type="primary" :loading="starting" @click="start">开始面试</el-button>
       </el-form>
@@ -73,7 +73,7 @@ async function start() {
       difficulty: form.difficulty,
       maxTurns: form.maxTurns,
       maxTopics: form.maxTurns,
-      useRepo: form.useRepo,
+      useRepo: form.interviewType !== "HR" && form.useRepo,
     });
     router.push("/interviews/" + data.data.id);
   } catch (e: any) {

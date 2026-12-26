@@ -24,8 +24,10 @@
     </div>
     <div class="card radar-card" v-if="dimensions">
       <h3>分维度评分</h3>
-      <div class="radar-wrap">
-        <svg viewBox="0 0 240 240" class="radar">
+      <p v-if="dimensions.method === 'rubric-v2'" class="muted">表达结构由模型按切题、层次和细节单独评估。岗位匹配取技术与项目题均分。未考查的维度显示暂无。</p>
+      <p v-else class="muted">历史报告沿用当时的估算规则，分项结果仅供参考。</p>
+      <div class="radar-wrap" :class="{ partial: !completeRadar }">
+        <svg v-if="completeRadar" viewBox="0 0 240 240" class="radar">
           <polygon :points="grid(10)" class="grid" />
           <polygon :points="grid(6)" class="grid" />
           <polygon :points="grid(3)" class="grid" />
@@ -76,6 +78,7 @@
 </template>
 
 <script setup lang="ts">
+import { ElMessage } from "element-plus";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import http from "../api/http";
@@ -89,6 +92,10 @@ const fallbackRule = "总分是各轮得分的加权平均：普通题权重 1�
 const totalRule = computed(() => view.value?.report?.totalRule || fallbackRule);
 const weakPoints = computed(() => (view.value?.report?.weakPoints || []) as any[]);
 const dimensions = computed(() => view.value?.report?.dimensions || null);
+const completeRadar = computed(() => {
+  const d = dimensions.value;
+  return d && [d.technical, d.expression, d.project, d.jobMatch].every(Number.isFinite);
+});
 const historyItems = computed(() => view.value?.historyCompare?.previous || []);
 
 function questionOf(turnNo: number) {
@@ -149,7 +156,7 @@ const groups = computed(() => {
 
 function polar(score: number, index: number) {
   const angle = (-Math.PI / 2) + index * (Math.PI / 2);
-  const r = 18 + (Math.max(0, Math.min(10, score || 0)) / 10) * 70;
+  const r = Math.max(0, Math.min(11.2, score || 0)) * 7.8;
   return [120 + r * Math.cos(angle), 120 + r * Math.sin(angle)];
 }
 function grid(score: number) {
@@ -174,10 +181,21 @@ const radarLabels = computed(() => {
 });
 
 async function download() {
+  try {
+    await exportReport();
+  } catch {
+    ElMessage.error("报告导出失败，请检查登录状态和网络后重试");
+  }
+}
+
+async function exportReport() {
   const token = localStorage.getItem("mianma_token");
   const resp = await fetch(`/api/interviews/${route.params.id}/export`, {
     headers: token ? { Authorization: "Bearer " + token } : {},
   });
+  if (!resp.ok || resp.headers.get("content-type")?.includes("application/json")) {
+    throw new Error("报告导出失败");
+  }
   const blob = await resp.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -212,6 +230,7 @@ onUnmounted(() => {
 }
 .score-hero strong { display: block; margin-top: 4px; font-size: 28px; }
 .radar-wrap { display: grid; grid-template-columns: 240px 1fr; gap: 16px; align-items: center; }
+.radar-wrap.partial { grid-template-columns: 1fr; }
 .radar { width: 240px; height: 240px; }
 .radar .grid { fill: none; stroke: #d5e0e4; }
 .radar .area { fill: rgba(15, 110, 106, 0.25); stroke: #0f6e6a; }

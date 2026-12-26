@@ -15,7 +15,7 @@
         <router-link to="/weak">薄弱点</router-link>
       </nav>
       <div class="who">
-        <span class="who-name">{{ auth.user?.displayName }}</span>
+        <span v-if="auth.user?.displayName" class="who-name">{{ auth.user?.displayName }}</span>
         <el-button size="small" @click="logout">退出</el-button>
       </div>
     </header>
@@ -99,4 +99,12 @@ nav a.router-link-exact-active {
   border: 1px solid var(--line);
   font-size: 13px;
 }
+@media (max-width: 880px) {
+  .top { flex-wrap: wrap; padding: 10px 14px; gap: 8px; justify-content: space-between; }
+  .brand { flex: 1; }
+  .who-name { max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  nav { order: 3; flex: 0 0 100%; gap: 2px; justify-content: space-between; }
+  nav a { font-size: 13px; padding: 7px 6px; white-space: nowrap; }
+}
+@media (max-width: 370px) { .brand small { display: none; } }
 </style>

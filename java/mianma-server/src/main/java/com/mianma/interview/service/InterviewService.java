@@ -738,10 +738,10 @@ public class InterviewService {
         Object report = readJson(session.getReportJson());
         if (report instanceof Map<?, ?> reportMap && reportMap.get("dimensions") instanceof Map<?, ?> dims) {
             md.append("## 分维度评分\n\n");
-            md.append("- 技术正确性：").append(dims.get("technical")).append("\n");
-            md.append("- 表达结构：").append(dims.get("expression")).append("\n");
-            md.append("- 项目理解：").append(dims.get("project")).append("\n");
-            md.append("- 岗位匹配：").append(dims.get("jobMatch")).append("\n\n");
+            md.append("- 技术正确性：").append(java.util.Objects.toString(dims.get("technical"), "暂无")).append("\n");
+            md.append("- 表达结构：").append(java.util.Objects.toString(dims.get("expression"), "暂无")).append("\n");
+            md.append("- 项目理解：").append(java.util.Objects.toString(dims.get("project"), "暂无")).append("\n");
+            md.append("- 岗位匹配：").append(java.util.Objects.toString(dims.get("jobMatch"), "暂无")).append("\n\n");
         }
         md.append("## 逐题回放\n\n");
         for (Map<String, Object> turn : replayOf(sessionId)) {

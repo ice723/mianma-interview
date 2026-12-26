@@ -23,6 +23,8 @@ def _setup(monkeypatch, base):
     monkeypatch.setattr(config.settings, "llm_api_key", "test-key")
     monkeypatch.setattr(config.settings, "llm_api_base", base)
     monkeypatch.setattr(config.settings, "llm_enable_thinking", False)
+    # 不受本机 .env 里 LLM_THINKING_STYLE 的影响，按域名自动判断
+    monkeypatch.setattr(config.settings, "llm_thinking_style", "auto")
     monkeypatch.setattr("app.llm.time.sleep", lambda *_: None)
 
 
@@ -95,8 +97,8 @@ def test_timeout_is_retried_then_fails(monkeypatch):
 
 
 def test_explicit_thinking_style_overrides_proxy_url(monkeypatch):
-    monkeypatch.setattr(config.settings, "llm_thinking_style", "deepseek")
     _setup(monkeypatch, "http://127.0.0.1:18091/v1")
+    monkeypatch.setattr(config.settings, "llm_thinking_style", "deepseek")
     calls = _capture(monkeypatch, [_Resp()])
     chat_json([{"role": "user", "content": "hi"}], Usage())
     body = calls[0]["json"]

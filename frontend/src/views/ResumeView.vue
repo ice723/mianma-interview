@@ -52,9 +52,9 @@ const saving = ref(false);
 const error = ref("");
 const file = ref<File | null>(null);
 const form = reactive({
-  title: "实习简历",
-  jdText: "熟悉 Java 和 Spring Boot。了解权限设计和接口调用。有 Python 服务协作经验更好。",
-  resumeText: "做过智企知识库项目，使用 Spring Boot、JWT 登录、权限隔离，并用 Python 做检索服务。",
+  title: "",
+  jdText: "",
+  resumeText: "",
 });
 
 function onFile(e: Event) {

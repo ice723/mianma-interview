@@ -83,6 +83,8 @@ h3 { font-size: 16px; }
 }
 
 .card {
+  min-width: 0;
+  overflow-wrap: anywhere;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -232,4 +234,10 @@ pre, .code-block {
 .el-input__wrapper.is-focus,
 .el-textarea__inner:focus {
   box-shadow: 0 0 0 1px var(--accent) inset !important;
+}
+
+@media (max-width: 620px) {
+  .page { padding: 16px 12px 32px; }
+  .card { padding: 16px; }
+  .page-head { flex-wrap: wrap; }
 }

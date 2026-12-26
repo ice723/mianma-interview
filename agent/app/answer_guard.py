@@ -35,6 +35,21 @@ WHERE_CUES = ["实习", "课程", "项目", "公司", "仓库", "本地", "学�
 DEPTH_CUES = ["实现", "配置", "调用", "负责", "只了解", "跟过", "写过", "调试", "程度", "完成"]
 FAIL_CUES = ["失败", "异常", "为空", "超时", "错误", "边界", "中断"]
 
+# 叙述题（自我介绍、技术基础、项目经历、HR 行为）不要求出现代码动作词。
+# 回答里出现这些叙述性词语之一，就说明有实际内容，不是空话。
+NARRATIVE_CUES = [
+    "学校", "学院", "大学", "专业", "学生", "年级", "学历", "本科", "硕士",
+    "技能", "技术", "方向", "岗位", "熟悉", "掌握", "做过", "学习", "课程",
+    "比赛", "实践", "经历", "希望", "目标", "规划", "团队", "同学", "老师",
+    "结果", "改进", "复盘", "沟通", "协调", "因为", "所以", "原理", "概念",
+    "场景", "适用", "区别", "例子", "比如", "例如", "当时", "后来", "最后",
+]
+
+
+def is_code_question(question: Dict[str, Any]) -> bool:
+    """代码题和缺失实现题才按代码行为核对；常规叙述题走另一套判断。"""
+    return bool(question.get("code_refs")) or question.get("question_kind") in {"code", "missing_impl"}
+
 
 def residual_answer(question: Dict[str, Any], answer: str) -> str:
     text = answer or ""
@@ -91,6 +106,9 @@ def answer_is_thin(question: Dict[str, Any], answer: str, snippets=None) -> bool
         return True
     if looks_like_question(residual):
         return True
+    if not is_code_question(question):
+        # 叙述题：不要求代码动作词，但整段没有任何实质内容仍算空泛
+        return not _has_any(residual, NARRATIVE_CUES + BEHAVIOR_CUES + WHERE_CUES + DEPTH_CUES)
     if looks_like_pasted_code(answer, snippets):
         return True
     if question.get("question_kind") == "missing_impl" and not (question.get("code_refs") or []):
@@ -144,6 +162,8 @@ def code_detail_hits(question: Dict[str, Any], answer: str, snippets) -> int:
 def point_supported(question: Dict[str, Any], answer: str, point: str, snippets=None) -> bool:
     if answer_is_thin(question, answer, snippets):
         return False
+    if not is_code_question(question):
+        return _regular_point_supported(question, answer, point)
     residual = residual_answer(question, answer)
     text = point or ""
     if "哪里" in text or "做在" in text:
@@ -159,14 +179,55 @@ def point_supported(question: Dict[str, Any], answer: str, point: str, snippets=
     return _has_any(residual, BEHAVIOR_CUES + WHERE_CUES + DEPTH_CUES)
 
 
+# 叙述题得分点里的关键词 → 回答里对应的说法。mock 评分用；真实模式以模型逐条判断为准。
+REGULAR_POINT_HINTS = {
+    "背景": ("学校", "学院", "大学", "专业", "学生", "年级", "学历", "本科", "硕士"),
+    "身份": ("学生", "实习", "求职", "岗位", "应届"),
+    "技能": ("熟悉", "掌握", "会", "用过", "Java", "Python", "Spring", "MySQL", "Vue", "Redis", "技术"),
+    "项目": ("项目", "系统", "平台", "知识库", "做过", "开发", "搭建"),
+    "情境": ("当时", "一次", "团队", "同学", "课程", "实习", "项目", "比赛", "任务"),
+    "行动": ("做了", "负责", "推进", "解决", "沟通", "协调", "完成", "实现", "安排", "分工"),
+    "结果": ("结果", "最后", "后来", "完成", "上线", "通过", "提升", "解决", "拿到"),
+    "反思": ("学到", "改进", "复盘", "下次", "总结", "教训"),
+    "负责": ("负责", "做了", "实现", "完成", "模块", "部分", "承担"),
+    "步骤": ("先", "再", "然后", "接着", "第一步", "步骤", "流程"),
+    "原理": ("原理", "因为", "所以", "机制", "本质", "核心"),
+    "概念": ("概念", "定义", "是指", "是一种", "用来", "用于"),
+    "场景": ("场景", "适合", "适用", "用于", "用来"),
+    "例子": ("例子", "比如", "例如", "举例", "我会"),
+    "顺序": ("先", "再", "然后", "接着", "最后", "首先"),
+}
+
+
+def _regular_point_supported(question: Dict[str, Any], answer: str, point: str) -> bool:
+    residual = residual_answer(question, answer)
+    text = point or ""
+    matched_hint = False
+    for key, synonyms in REGULAR_POINT_HINTS.items():
+        if key in text:
+            matched_hint = True
+            if _has_any(residual, list(synonyms)):
+                return True
+    if matched_hint:
+        return False
+    # 得分点没有命中关键词表时，看得分点里的实词有没有在回答里出现
+    words = set(re.findall(r"[A-Za-z]{3,}", text))
+    words |= {seg[i:i + 2] for seg in re.findall(r"[\u4e00-\u9fff]+", text) for i in range(len(seg) - 1)}
+    words -= {"说明", "讲清", "提到", "给出", "自己", "自身", "岗位", "相关", "内容", "可以", "能够", "表达"}
+    return any(w in residual for w in words) if words else True
+
+
 def enforce_answer_evidence(question: Dict[str, Any], answer: str, raw: Dict[str, Any],
                            snippets=None) -> Dict[str, Any]:
     checked = dict(raw or {})
     covered = [str(item) for item in (checked.get("covered_points") or [])]
     missed = [str(item) for item in (checked.get("missed_points") or [])]
+    regular = not is_code_question(question)
+    thin = answer_is_thin(question, answer, snippets)
     # 代码题的回答如果一个引用代码里的具体名字都没提到，只能算泛泛而谈，最多保留一个得分点
     generic = (
-        question.get("question_kind") != "missing_impl"
+        not regular
+        and question.get("question_kind") != "missing_impl"
         and bool(question.get("code_refs"))
         and not looks_like_pasted_code(answer, snippets)
         and code_detail_hits(question, answer, snippets) == 0
@@ -181,7 +242,13 @@ def enforce_answer_evidence(question: Dict[str, Any], answer: str, raw: Dict[str
             if point not in missed:
                 missed.append(point)
             continue
-        if point_supported(question, answer, point, snippets):
+        if thin:
+            if point not in missed:
+                missed.append(point)
+        elif regular:
+            # 叙述题以模型逐条判断为准，程序只拦空泛回答和抄题，不再用代码动作词复核
+            kept.append(point)
+        elif point_supported(question, answer, point, snippets):
             kept.append(point)
         elif point not in missed:
             missed.append(point)

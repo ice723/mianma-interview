@@ -10,7 +10,8 @@ services:
       MYSQL_USER: mianma
       MYSQL_PASSWORD: ${MYSQL_APP_PASSWORD}
     volumes:
-      - ./sql:/docker-entrypoint-initdb.d:ro
+      # 01 已包含完整结构。02 仅供旧库迁移，不能在新库重复添加列。
+      - ./sql/01-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
       - mysql-data:/var/lib/mysql
     ports:
       - "3306:3306"
@@ -55,6 +56,11 @@ services:
       LLM_MODEL: ${LLM_MODEL}
       LLM_TEMPERATURE: ${LLM_TEMPERATURE}
       LLM_ENABLE_THINKING: ${LLM_ENABLE_THINKING}
+      LLM_THINKING_STYLE: ${LLM_THINKING_STYLE:-auto}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-2048}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-90}
+      INTERVIEW_MAX_TOPICS: ${INTERVIEW_MAX_TOPICS:-6}
+      INTERVIEW_MAX_TURNS: ${INTERVIEW_MAX_TURNS:-12}
       DATA_DIR: /data
       CHECKPOINT_PATH: /data/checkpoints.sqlite
       EVENT_PATH: /data/events.sqlite

@@ -1,4 +1,4 @@
-"""追问：只问上一次回答没讲到的得分点，追问由程序按得分点生成，不再让模型另写一道题。
+"""追问：只问上一次回答没讲到的得分点。
 
 规则：
 - 每个主题最多追问 2 次；
@@ -7,13 +7,21 @@
 - 同一主题连续两次回答都是“未掌握”（基本没答出来），不再追问，进入下一主题。
 
 追问的得分点就是它问的那几条，所以题目和得分点一定对应。
+代码题的追问由程序按得分点拼接；叙述题的追问把得分点改写成自然问句，
+不逐字念得分点原文，也不在句子中间硬截断。
 """
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any, Dict, List
 
+from app.config import settings
+from app.llm import LlmError, Usage, chat_json
+from app.prompts import DATA_RULE, FOLLOWUP_REGULAR_SYSTEM, wrap
 from app.question_gen import MAX_QUESTION_CHARS, origin_of, ref_label
+from app.schema import SchemaError
 
 MAX_FOLLOWUPS = 2
 # “答不出”按“未掌握”（低于 4 分）算；“薄弱”说明讲到了一部分，仍可以追问
@@ -80,21 +88,24 @@ def decide_followup(question: Dict[str, Any], evaluation: Dict[str, Any], follow
 
 def build_followup(parent: Dict[str, Any], targets: List[str], followup_no: int) -> Dict[str, Any]:
     refs = parent.get("code_refs") or []
-    where = f"结合 {ref_label(refs[0])}，" if refs and refs[0].get("file") else ""
-    lead = "再追问一次：" if followup_no >= 2 else "请补充说明："
-    # 得分点本身可能以句号结尾，拼接后再加句号会出现“。。”
-    points = "；".join(str(t).strip().rstrip("。.；; ") for t in targets)
-    text = lead + where + points + "。"
-    if len(text) > MAX_QUESTION_CHARS and where:
-        text = lead + points + "。"
-    if len(text) > MAX_QUESTION_CHARS:
-        text = text[:MAX_QUESTION_CHARS - 1] + "…"
+    if not refs and parent.get("question_kind") == "regular":
+        text = _regular_followup_text(parent, targets, followup_no)
+    else:
+        where = f"结合 {ref_label(refs[0])}，" if refs and refs[0].get("file") else ""
+        lead = "再追问一次：" if followup_no >= 2 else "请补充说明："
+        # 得分点本身可能以句号结尾，拼接后再加句号会出现“。。”
+        points = "；".join(str(t).strip().rstrip("。.；; ") for t in targets)
+        text = lead + where + points + "。"
+        if len(text) > MAX_QUESTION_CHARS and where:
+            text = lead + points + "。"
+        if len(text) > MAX_QUESTION_CHARS:
+            text = text[:MAX_QUESTION_CHARS - 1] + "…"
     return {
         "question": text[:MAX_QUESTION_CHARS],
         "topic": parent.get("topic"),
         "origin_topic": origin_of(parent),
         "question_kind": parent.get("question_kind") or "code",
-        "ask_kind": parent.get("ask_kind") or "code",
+        "ask_kind": parent.get("ask_kind") or parent.get("question_kind") or "code",
         "code_refs": refs,
         "compare_evidence": parent.get("compare_evidence") or [],
         "context": parent.get("context") or {},
@@ -106,3 +117,69 @@ def build_followup(parent: Dict[str, Any], targets: List[str], followup_no: int)
         "followup_targets": list(targets),
         "snippet": parent.get("snippet") or "",
     }
+
+
+# 叙述题追问：把得分点改写成自然的问句，不逐字念得分点原文。
+# 真实模式先让模型改写；模型失败或输出不合格时用下面的模板，追问本身不中断面试。
+FOLLOWUP_TEMPLATES = [
+    (("背景", "身份"), "你的学校、专业或实习背景是怎样的？"),
+    (("技能", "技术"), "你掌握哪些和岗位相关的技术，能具体说说吗？"),
+    (("项目",), "这个项目里你具体做了什么？"),
+    (("负责", "部分"), "你在其中负责哪一块，是怎么做的？"),
+    (("步骤", "实现", "做法"), "关键实现分哪几步，能展开讲讲吗？"),
+    (("情境",), "当时具体是什么情况？"),
+    (("行动",), "你当时是怎么做的？"),
+    (("结果",), "最后结果如何？"),
+    (("反思", "改进"), "事后有没有复盘，下次会怎么改进？"),
+    (("原理", "概念"), "它的原理或核心概念是什么？"),
+    (("场景", "适用"), "它适合用在什么场景？"),
+    (("例子", "用法"), "能举一个你会怎么用的例子吗？"),
+    (("顺序", "结构"), "回答按什么顺序展开，先讲什么后讲什么？"),
+]
+
+
+def _regular_followup_text(parent: Dict[str, Any], targets: List[str], followup_no: int) -> str:
+    if not settings.use_mock:
+        try:
+            parsed = chat_json([
+                {"role": "system", "content": FOLLOWUP_REGULAR_SYSTEM},
+                {"role": "user", "content": "\n".join([
+                    DATA_RULE,
+                    wrap("QUESTION", parent.get("question") or ""),
+                    wrap("MISSED", json.dumps(targets, ensure_ascii=False)),
+                ])},
+            ], Usage(), checker=_check_followup_text)
+            return str(parsed["question"]).strip()
+        except LlmError:
+            pass
+    return _rule_followup_text(targets, followup_no)
+
+
+def _check_followup_text(payload: Dict[str, Any]) -> None:
+    text = str(payload.get("question") or "").strip()
+    if not 8 <= len(text) <= MAX_QUESTION_CHARS:
+        raise SchemaError("追问文字长度不合格")
+
+
+def _rule_followup_text(targets: List[str], followup_no: int) -> str:
+    lead = "再追问一次：" if followup_no >= 2 else "追问一下："
+    asks: List[str] = []
+    for target in targets:
+        text = str(target)
+        for keys, ask in FOLLOWUP_TEMPLATES:
+            if any(k in text for k in keys):
+                if ask not in asks:
+                    asks.append(ask)
+                break
+        else:
+            core = re.sub(r"^(说明|讲清|提到|给出|能|能够|请)\s*", "", text.strip().rstrip("。.；;"))
+            if core:
+                asks.append("关于「" + core + "」，能再具体讲讲吗？")
+    if not asks:
+        asks = ["刚才的回答还不够具体，能再展开讲讲吗？"]
+    text = lead + "".join(asks)
+    # 超长时整条去掉一个问句，不在句子中间硬截断
+    while len(text) > MAX_QUESTION_CHARS and len(asks) > 1:
+        asks.pop()
+        text = lead + "".join(asks)
+    return text

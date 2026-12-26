@@ -1,4 +1,4 @@
--- 面码本地库。登录需要用户名、密码和验证码。演示密码以实际部署为准，不要把真实密码写进仓库。
+-- 面码本地库。登录需要用户名、密码和验证码。登录凭据由部署方维护，不要把真实密码写进仓库。
 SET NAMES utf8mb4;
 
 CREATE DATABASE IF NOT EXISTS mianma DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

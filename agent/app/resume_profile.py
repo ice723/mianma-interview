@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Dict, List
 
 from app.config import settings
 from app.gap import split_jd
 from app.llm import LlmError, Usage, chat_json
-from app.prompts import DATA_RULE, RESUME_SYSTEM, wrap
+from app.prompts import DATA_RULE, RESUME_MATCH_SYSTEM, RESUME_SYSTEM, wrap
 from app.redact import redact
-from app.schema import check_resume_profile
+from app.schema import check_resume_match, check_resume_profile
 from app.topic_match import KEYWORD_HINTS
 
 
@@ -35,12 +36,16 @@ def analyze_resume(resume_text: str, jd_text: str = "") -> Dict[str, Any]:
             profile = _merge_profile(profile, parsed)
         except LlmError:
             raise
-    match = _match_jd(profile, resume, jd) if jd.strip() else {
-        "score": None,
-        "matched": [],
-        "missing": [],
-        "summary": "未提供岗位要求，只给出简历画像。",
-    }
+    if jd.strip():
+        # 真实模式由模型逐条判断简历是否体现岗位要求；关键词规则只用于 mock
+        match = _match_jd_rules(profile, resume, jd) if settings.use_mock else _match_jd_model(resume, jd)
+    else:
+        match = {
+            "score": None,
+            "matched": [],
+            "missing": [],
+            "summary": "未提供岗位要求，只给出简历画像。",
+        }
     suggestions = _suggestions(profile, match, jd)
     return {
         "profile": profile,
@@ -104,21 +109,74 @@ def _merge_profile(base: Dict[str, Any], parsed: Dict[str, Any]) -> Dict[str, An
     return merged
 
 
-def _match_jd(profile: Dict[str, Any], resume: str, jd: str) -> Dict[str, Any]:
+def _match_jd_rules(profile: Dict[str, Any], resume: str, jd: str) -> Dict[str, Any]:
     requirements = split_jd(jd)
     matched = []
     missing = []
-    blob = resume + " " + " ".join(profile.get("skills") or [])
     for req in requirements:
         text = req.get("text") or ""
-        hit = any(s.lower() in blob.lower() for s in (profile.get("skills") or []) if s.lower() in text.lower())
-        if not hit:
-            hit = any(tok.lower() in resume.lower() for tok in re.findall(r"[A-Za-z]{3,}|[\u4e00-\u9fff]{2,}", text)[:6])
+        hit = _rule_hit(text, profile, resume)
         row = {"requirement": text, "hit": bool(hit)}
         if hit:
             matched.append(row)
         else:
             missing.append(row)
+    return _match_result(requirements, matched, missing)
+
+
+def _rule_hit(text: str, profile: Dict[str, Any], resume: str) -> bool:
+    blob = resume + " " + " ".join(profile.get("skills") or [])
+    hit = any(s.lower() in blob.lower() for s in (profile.get("skills") or []) if s.lower() in text.lower())
+    if not hit:
+        hit = any(tok.lower() in resume.lower() for tok in re.findall(r"[A-Za-z]{3,}|[\u4e00-\u9fff]{2,}", text)[:6])
+    return bool(hit)
+
+
+def _match_jd_model(resume: str, jd: str) -> Dict[str, Any]:
+    requirements = split_jd(jd)
+    try:
+        parsed = chat_json([
+            {"role": "system", "content": RESUME_MATCH_SYSTEM},
+            {"role": "user", "content": "\n".join([
+                DATA_RULE,
+                wrap("REQUIREMENTS", json.dumps([r.get("text") or "" for r in requirements], ensure_ascii=False)),
+                wrap("RESUME", resume[:8000]),
+            ])},
+        ], Usage(), checker=check_resume_match)
+    except LlmError as exc:
+        # 真实模型模式失败时直接报错，不悄悄改用关键词规则
+        raise LlmError(f"模型判断简历与岗位匹配失败：{exc}") from exc
+    by_text: Dict[str, Dict[str, Any]] = {}
+    for item in parsed.get("items") or []:
+        text = str(item.get("text") or "").strip()
+        if text:
+            by_text[text] = item
+    matched = []
+    missing = []
+    for req in requirements:
+        text = req.get("text") or ""
+        item = by_text.get(text)
+        if item is None:
+            for key, value in by_text.items():
+                if text in key or key in text:
+                    item = value
+                    break
+        if item is None:
+            # 模型漏了某一条时，这一条按关键词规则补判，并在依据里说明
+            hit = _rule_hit(text, {"skills": []}, resume)
+            row = {"requirement": text, "hit": hit, "evidence": "模型未返回这一条，按关键词核对。"}
+        else:
+            hit = bool(item.get("hit"))
+            row = {"requirement": text, "hit": hit, "evidence": str(item.get("evidence") or "")[:120]}
+        if hit:
+            matched.append(row)
+        else:
+            missing.append(row)
+    return _match_result(requirements, matched, missing)
+
+
+def _match_result(requirements: List[Dict[str, str]], matched: List[Dict[str, Any]],
+                  missing: List[Dict[str, Any]]) -> Dict[str, Any]:
     total = max(1, len(requirements))
     score = round(10.0 * len(matched) / total, 1)
     summary = f"岗位要求 {len(requirements)} 条，简历能对上 {len(matched)} 条。"

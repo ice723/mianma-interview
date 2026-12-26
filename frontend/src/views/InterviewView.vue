@@ -10,7 +10,7 @@
         <span class="chip">{{ difficultyLabel(view.session.difficulty) }}</span>
       </div>
       <p v-if="view.session.status === 'FAILED'" class="err">{{ view.session.errorMessage || "本场面试已中断" }}</p>
-      <div class="ctrl-row" v-if="view.session.status === 'WAITING_ANSWER' || view.session.status === 'PAUSED'">
+      <div class="ctrl-row" v-if="!sending && (view.session.status === 'WAITING_ANSWER' || view.session.status === 'PAUSED')">
         <el-button v-if="view.session.status === 'WAITING_ANSWER'" @click="pause">暂停</el-button>
         <el-button v-if="view.session.status === 'PAUSED'" type="primary" @click="resume">继续面试</el-button>
         <el-button v-if="view.session.status === 'WAITING_ANSWER'" @click="skip">跳过本题</el-button>
@@ -42,7 +42,7 @@
         <h3>你的回答</h3>
         <el-input v-model="answer" type="textarea" :rows="10" placeholder="结合题目回答。刷新页面后可以继续。" />
         <div class="answer-actions">
-          <el-button type="primary" :loading="sending" :disabled="view.session.status !== 'WAITING_ANSWER'" @click="submit">提交回答</el-button>
+          <el-button type="primary" :loading="sending" :disabled="view.session.status !== 'WAITING_ANSWER'" @click="submit()">提交回答</el-button>
         </div>
         <p v-if="error" class="err">{{ error }}</p>
       </div>
@@ -77,6 +77,7 @@ const sending = ref(false);
 const error = ref("");
 const answered = computed(() => (Array.isArray(view.value?.answered) ? view.value.answered : []));
 let timer: number | undefined;
+let loadVersion = 0;
 const refs = computed(() => {
   const raw = view.value?.question?.codeRefs;
   if (Array.isArray(raw)) return raw;
@@ -101,7 +102,10 @@ const contextLines = computed(() => {
 });
 
 async function load() {
+  const version = ++loadVersion;
   const { data } = await http.get(`/interviews/${route.params.id}`);
+  if (version !== loadVersion) return;
+  if (error.value === "网络异常，正在重试") error.value = "";
   view.value = data.data;
   auth.pageMode = "";
   if (view.value.session.status === "FINISHED") {
@@ -110,6 +114,11 @@ async function load() {
 }
 
 async function submit(action = "") {
+  if (sending.value || view.value?.session.status !== "WAITING_ANSWER") return;
+  if (!action && !answer.value.trim()) {
+    error.value = "请填写回答，或选择跳过本题";
+    return;
+  }
   sending.value = true;
   error.value = "";
   try {
@@ -140,7 +149,11 @@ async function resume() {
 
 onMounted(async () => {
   await load();
-  timer = window.setInterval(load, 1500);
+  timer = window.setInterval(() => {
+    if (!sending.value && !["FAILED", "FINISHED"].includes(view.value?.session.status)) {
+      load().catch(() => { error.value = "网络异常，正在重试"; });
+    }
+  }, 1500);
 });
 onUnmounted(() => { if (timer) window.clearInterval(timer); });
 onUnmounted(() => {

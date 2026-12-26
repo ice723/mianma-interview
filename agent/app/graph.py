@@ -335,6 +335,10 @@ def grade(state: InterviewState) -> InterviewState:
     if turn_no >= max_turns:
         decision = {"need_followup": False, "reason": f"已达到本场 {max_turns} 轮上限"}
         update["halt_reason"] = decision["reason"]
+    # 剩余轮数要优先留给还没问的主题：轮数不够时不追问，保证代码对照题和 HR 题都能轮到
+    remaining_topics = len(state.get("topics") or []) - topic_index - 1
+    if decision.get("need_followup") and remaining_topics > 0 and max_turns - turn_no <= remaining_topics:
+        decision = {"need_followup": False, "reason": "剩余轮数先留给还没问的主题"}
     if state.get("skipped"):
         decision = {"need_followup": False, "reason": "本题已跳过"}
     if decision.get("need_followup"):
@@ -374,6 +378,15 @@ def route_after_grade(state: InterviewState) -> str:
     return "report"
 
 
+def _weak_topic_of(question: Dict[str, Any]) -> str:
+    """薄弱点归属的主题。常规面试里插入的代码题归在项目深挖下，不归到技术主题。"""
+    origin = question.get("origin_topic") or str(question.get("topic") or "").replace("复习：", "")
+    topic = str(question.get("topic") or "")
+    if question.get("question_kind") == "code" and topic.startswith("项目深挖"):
+        return topic
+    return origin
+
+
 def weak_points_of(questions: List[Dict[str, Any]], evaluations: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """薄弱点 = 要求 + 具体没讲到的得分点 + 这一轮引用的代码位置，三者都取自同一轮。"""
     from app.followup import covered_points
@@ -384,11 +397,11 @@ def weak_points_of(questions: List[Dict[str, Any]], evaluations: List[Dict[str, 
     covered_by_topic: Dict[str, List[str]] = {}
     for item in evaluations:
         question = by_turn.get(item.get("turn_no")) or {}
-        origin = question.get("origin_topic") or str(question.get("topic") or "").replace("复习：", "")
+        origin = _weak_topic_of(question)
         covered_by_topic.setdefault(origin, []).extend(covered_points(question, item))
     for item in evaluations:
         question = by_turn.get(item.get("turn_no")) or {}
-        origin = question.get("origin_topic") or str(question.get("topic") or "").replace("复习：", "")
+        origin = _weak_topic_of(question)
         refs = question.get("code_refs") or []
         for point in item.get("missed_rubric_points") or []:
             key = (origin, point)
